@@ -1,0 +1,235 @@
+if not game:IsLoaded() then game.Loaded:Wait() end
+local Players = game:GetService("Players")
+local Lighting = game:GetService("Lighting")
+
+local player = Players.LocalPlayer
+local env = (getgenv and getgenv()) or _G
+if env.RezaLiteStop then env.RezaLiteStop() end
+
+local NEON, BLACK = Color3.fromRGB(190, 80, 255), Color3.fromRGB(10, 10, 12)
+local alive, lagFix, esp = true, false, false
+local saved = {}          -- instance -> { property = original value }
+local espItems = {}       -- character -> { highlight, billboard, label }
+local connections = {}
+
+-- Fix lag (client only, restored when turned off)
+local function set(object, property, value)
+    pcall(function()
+        saved[object] = saved[object] or {}
+        if saved[object][property] == nil then saved[object][property] = object[property] end
+        object[property] = value
+    end)
+end
+
+local lagLevel, generation = 0, 0
+
+-- The percentages are effect tiers, not a measured FPS gain.
+local function simplify(object)
+    if object:IsA("ParticleEmitter") or object:IsA("Trail") or object:IsA("Smoke")
+        or object:IsA("Fire") or object:IsA("Sparkles") then
+        set(object, "Enabled", false)
+    elseif object:IsA("PostEffect") then
+        if lagLevel >= 50 then set(object, "Enabled", false) end
+    elseif object:IsA("Decal") or object:IsA("Texture") then
+        if lagLevel >= 80 then set(object, "Transparency", 1) end
+    elseif object:IsA("BasePart") and not object:IsA("Terrain") then
+        if lagLevel >= 60 then
+            set(object, "CastShadow", false)
+            set(object, "Reflectance", 0)
+        end
+        if lagLevel >= 70 then set(object, "Material", Enum.Material.SmoothPlastic) end
+        if lagLevel >= 90 and object:IsA("MeshPart") then set(object, "TextureID", "") end
+    end
+end
+
+local plainSimplify = simplify
+simplify = function(object)
+    plainSimplify(object)
+    if lagLevel < 100 then return end
+    if object:IsA("Shirt") then
+        set(object, "ShirtTemplate", "")
+    elseif object:IsA("Pants") then
+        set(object, "PantsTemplate", "")
+    elseif object:IsA("Beam") or object:IsA("Light") then
+        set(object, "Enabled", false)
+    elseif object:IsA("BasePart") and object.Parent:IsA("Accessory") then
+        set(object, "Transparency", 1)
+    elseif object:IsA("Explosion") then
+        set(object, "Visible", false)
+    end
+end
+
+local function restore()
+    for object, properties in pairs(saved) do
+        for property, value in pairs(properties) do
+            pcall(function() object[property] = value end)
+        end
+    end
+    saved = {}
+end
+
+local function setLagLevel(level)
+    generation = generation + 1
+    local current = generation
+    restore()
+    lagLevel, lagFix = level, level > 0
+    if not lagFix then return end
+    if level >= 50 then set(Lighting, "GlobalShadows", false) end
+    local terrain = workspace:FindFirstChildOfClass("Terrain")
+    if terrain and level >= 90 then
+        set(terrain, "WaterWaveSize", 0)
+        set(terrain, "WaterWaveSpeed", 0)
+        set(terrain, "WaterReflectance", 0)
+    end
+    for _, object in ipairs(Lighting:GetDescendants()) do simplify(object) end
+    if level >= 100 then
+        pcall(function() set(settings().Rendering, "QualityLevel", Enum.QualityLevel.Level01) end)
+        set(Lighting, "FogEnd", 1000000)
+        if terrain then set(terrain, "Decoration", false) end
+    end
+    task.spawn(function()
+        for index, object in ipairs(workspace:GetDescendants()) do
+            if current ~= generation then return end
+            simplify(object)
+            if index % 1000 == 0 then task.wait() end
+        end
+    end)
+end
+
+table.insert(connections, workspace.DescendantAdded:Connect(function(object)
+    if lagFix then task.defer(simplify, object) end
+end))
+
+-- ESP
+local function removeEsp(char)
+    local item = espItems[char]
+    if not item then return end
+    item.highlight:Destroy()
+    item.billboard:Destroy()
+    espItems[char] = nil
+end
+
+local function updateEsp()
+    local seen = {}
+    local myRoot = player.Character and player.Character:FindFirstChild("HumanoidRootPart")
+    if esp then
+        for _, other in ipairs(Players:GetPlayers()) do
+            local char = other ~= player and other.Character
+            local root = char and char:FindFirstChild("HumanoidRootPart")
+            local hum = char and char:FindFirstChildOfClass("Humanoid")
+            if root and hum and hum.Health > 0 then
+                seen[char] = true
+                local item = espItems[char]
+                if item and (not item.billboard.Parent or not item.highlight.Parent) then
+                    removeEsp(char)
+                    item = nil
+                end
+                if not item then
+                    local highlight = Instance.new("Highlight")
+                    highlight.FillColor = NEON
+                    highlight.FillTransparency = 0.7
+                    highlight.Parent = char
+                    local billboard = Instance.new("BillboardGui")
+                    billboard.Size = UDim2.fromOffset(200, 30)
+                    billboard.StudsOffset = Vector3.new(0, 3, 0)
+                    billboard.AlwaysOnTop = true
+                    billboard.Parent = root
+                    local label = Instance.new("TextLabel")
+                    label.Size = UDim2.fromScale(1, 1)
+                    label.BackgroundTransparency = 1
+                    label.TextColor3 = NEON
+                    label.TextStrokeTransparency = 0
+                    label.Font = Enum.Font.GothamBold
+                    label.TextSize = 13
+                    label.Parent = billboard
+                    item = { highlight = highlight, billboard = billboard, label = label }
+                    espItems[char] = item
+                end
+                local distance = myRoot and math.floor((root.Position - myRoot.Position).Magnitude) or 0
+                item.label.Text = string.format("%s | %d HP | %d", other.Name, math.floor(hum.Health), distance)
+            end
+        end
+    end
+    for char in pairs(espItems) do
+        if not seen[char] then removeEsp(char) end
+    end
+end
+
+-- Menu
+local screen = Instance.new("ScreenGui")
+screen.Name = "RezaLite"
+screen.ResetOnSpawn = false
+screen.DisplayOrder = 999999
+if not (gethui and pcall(function() screen.Parent = gethui() end)) then
+    screen.Parent = player:WaitForChild("PlayerGui")
+end
+
+local function makeButton(parent, text, position, size)
+    local button = Instance.new("TextButton")
+    button.Text, button.Position, button.Size = text, position, size
+    button.BackgroundColor3, button.TextColor3 = BLACK, NEON
+    button.Font, button.TextSize = Enum.Font.GothamBold, 14
+    Instance.new("UICorner", button)
+    local stroke = Instance.new("UIStroke", button)
+    stroke.Color = NEON
+    stroke.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
+    button.Parent = parent
+    return button
+end
+
+local openButton = makeButton(screen, "RZ", UDim2.new(0, 10, 0.3, 0), UDim2.fromOffset(46, 46))
+local menu = Instance.new("Frame")
+menu.Position, menu.Size = UDim2.new(0, 66, 0.3, 0), UDim2.fromOffset(200, 164)
+menu.BackgroundColor3, menu.BorderColor3 = BLACK, NEON
+menu.Parent = screen
+
+local header = Instance.new("TextLabel")
+header.Text = "REZAHUB by: MINHQUAN"
+header.Size, header.Position = UDim2.new(1, 0, 0, 28), UDim2.fromOffset(0, -30)
+header.BackgroundColor3, header.TextColor3 = BLACK, NEON
+header.Font, header.TextSize = Enum.Font.GothamBold, 13
+header.Parent = menu
+
+local function addToggle(y, name, onChange)
+    local enabled = false
+    local button = makeButton(menu, name .. ": TẮT", UDim2.fromOffset(8, y), UDim2.fromOffset(184, 32))
+    button.Activated:Connect(function()
+        enabled = not enabled
+        button.Text = name .. (enabled and ": BẬT" or ": TẮT")
+        button.TextColor3 = enabled and BLACK or NEON
+        button.BackgroundColor3 = enabled and NEON or BLACK
+        onChange(enabled)
+    end)
+end
+
+local levels, levelIndex = { 0, 40, 50, 60, 70, 80, 90, 100 }, 1
+local lagButton = makeButton(menu, "Fix lag: TẮT", UDim2.fromOffset(8, 8), UDim2.fromOffset(184, 32))
+lagButton.Activated:Connect(function()
+    levelIndex = levelIndex % #levels + 1
+    local level = levels[levelIndex]
+    lagButton.Text = level == 0 and "Fix lag: TẮT" or "Fix lag: " .. level .. "%"
+    setLagLevel(level)
+end)
+addToggle(46, "ESP người chơi", function(on) esp = on updateEsp() end)
+openButton.Activated:Connect(function() menu.Visible = not menu.Visible end)
+
+env.RezaLiteStop = function()
+    alive, esp = false, false
+    setLagLevel(0)
+    pcall(function() game:GetService("RunService"):Set3dRenderingEnabled(true) end)
+    updateEsp()
+    for _, connection in ipairs(connections) do connection:Disconnect() end
+    screen:Destroy()
+    env.RezaLiteStop = nil
+end
+addToggle(84, "Tắt hình 3D", function(on)
+    game:GetService("RunService"):Set3dRenderingEnabled(not on)
+end)
+makeButton(menu, "Tắt script", UDim2.fromOffset(8, 122), UDim2.fromOffset(184, 32)).Activated:Connect(env.RezaLiteStop)
+
+task.spawn(function()
+    while alive do
+        updateEsp()
+        task.wait(0.3)
+    end
+end)
