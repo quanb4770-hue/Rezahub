@@ -1,0 +1,892 @@
+print("[RezaHub] 1: start")
+if not game:IsLoaded() then game.Loaded:Wait() end
+
+local Players = game:GetService("Players")
+local RunService = game:GetService("RunService")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local UserInputService = game:GetService("UserInputService")
+local VirtualUser = game:GetService("VirtualUser")
+
+-- Game-dependent names below are NOT verified on the current Blox Fruits build.
+local Config = {
+    EnemyFolder = "Enemies",   -- folder under workspace
+    MobName = nil,             -- e.g. exact name seen in workspace.Enemies; nil = nearest enemy
+    WeaponName = nil,          -- exact Tool name; nil = first Tool found
+    QuestName = nil,           -- unset: auto quest stays off
+    QuestLevel = nil,          -- unset: auto quest stays off
+    Height = 5,               -- studs above the target
+    MoveSpeed = 250,           -- studs per second
+    AttackRange = 60,
+    AuraRange = 300,
+    AttackDelay = 0.05,
+    ToggleKey = Enum.KeyCode.RightControl,
+}
+
+local env = (getgenv and getgenv()) or _G
+if env.AutoFarmStop then env.AutoFarmStop() end
+
+local player = Players.LocalPlayer
+local running, alive = false, true
+local target = nil
+local connections = {}
+local noclipped = {}
+
+local function getCharacter()
+    local char = player.Character
+    if not char then return nil end
+    local hum = char:FindFirstChildOfClass("Humanoid")
+    local root = char:FindFirstChild("HumanoidRootPart")
+    if not hum or not root or hum.Health <= 0 then return nil end
+    return char, hum, root
+end
+
+local function isValidEnemy(model)
+    local folder = workspace:FindFirstChild(Config.EnemyFolder)
+    if not model or not folder or model.Parent ~= folder then return false end
+    if Config.MobName and model.Name:gsub(" %[.*$", "") ~= Config.MobName then return false end
+    local hum = model:FindFirstChildOfClass("Humanoid")
+    return hum ~= nil and hum.Health > 0 and model:FindFirstChild("HumanoidRootPart") ~= nil
+end
+
+local function findTarget(origin)
+    local folder = workspace:FindFirstChild(Config.EnemyFolder)
+    if not folder then return nil end
+    local best, bestDist = nil, Config.AuraRange
+    for _, model in ipairs(folder:GetChildren()) do
+        if isValidEnemy(model) then
+            local dist = (model.HumanoidRootPart.Position - origin).Magnitude
+            if dist < bestDist then best, bestDist = model, dist end
+        end
+    end
+    return best
+end
+
+local status = "Đang tắt"
+
+local function isMelee(tool)
+    if not tool:IsA("Tool") then return false end
+    if Config.WeaponName then return tool.Name == Config.WeaponName end
+    return tool.ToolTip == "Melee"
+end
+
+local function equipWeapon(char, hum)
+    for _, item in ipairs(char:GetChildren()) do
+        if isMelee(item) then return item end
+    end
+    local backpack = player:FindFirstChild("Backpack")
+    if not backpack then return nil end
+    for _, item in ipairs(backpack:GetChildren()) do
+        if isMelee(item) then
+            hum:EquipTool(item)
+            return item
+        end
+    end
+    return nil
+end
+
+local function click()
+    local camera = workspace.CurrentCamera
+    if not camera then return end
+    local x, y = camera.ViewportSize.X * 0.85, camera.ViewportSize.Y * 0.4
+    local ok = pcall(function()
+        local input = game:GetService("VirtualInputManager")
+        input:SendMouseButtonEvent(x, y, 0, true, game, 0)
+        task.wait()
+        input:SendMouseButtonEvent(x, y, 0, false, game, 0)
+    end)
+    if not ok then
+        VirtualUser:CaptureController()
+        VirtualUser:Button1Down(Vector2.new(x, y), camera.CFrame)
+        task.wait()
+        VirtualUser:Button1Up(Vector2.new(x, y), camera.CFrame)
+    end
+end
+
+local espPlayers, espFruit, autoFruit = false, false, false
+local gatherCount = 1 -- total mobs stacked together, 1 = off
+local fruitTarget = nil
+local espItems = {}
+
+-- Assumption: dropped or spawned fruits are direct children of workspace with "Fruit" in the name.
+local function getFruits()
+    local list = {}
+    for _, item in ipairs(workspace:GetChildren()) do
+        if (item:IsA("Tool") or item:IsA("Model")) and item.Name:find("Fruit")
+            and not item:FindFirstChildOfClass("Humanoid") then
+            local part = item:FindFirstChild("Handle") or item:FindFirstChildWhichIsA("BasePart", true)
+            if part then table.insert(list, { model = item, part = part }) end
+        end
+    end
+    return list
+end
+
+local function removeEsp(key)
+    local item = espItems[key]
+    if not item then return end
+    item.highlight:Destroy()
+    item.billboard:Destroy()
+    espItems[key] = nil
+end
+
+local function showEsp(seen, model, part, text, color)
+    seen[model] = true
+    local item = espItems[model]
+    if item and (item.part ~= part or not item.highlight.Parent) then
+        removeEsp(model)
+        item = nil
+    end
+    if not item then
+        local highlight = Instance.new("Highlight")
+        highlight.FillTransparency = 0.7
+        highlight.FillColor = color
+        highlight.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
+        highlight.Adornee = model
+        highlight.Parent = model
+        local billboard = Instance.new("BillboardGui")
+        billboard.Size = UDim2.fromOffset(200, 30)
+        billboard.StudsOffset = Vector3.new(0, 3, 0)
+        billboard.AlwaysOnTop = true
+        billboard.Adornee = part
+        billboard.Parent = part
+        local label = Instance.new("TextLabel")
+        label.Size = UDim2.fromScale(1, 1)
+        label.BackgroundTransparency = 1
+        label.TextColor3 = color
+        label.TextStrokeTransparency = 0
+        label.Font = Enum.Font.GothamBold
+        label.TextSize = 13
+        label.Parent = billboard
+        item = { highlight = highlight, billboard = billboard, label = label, part = part }
+        espItems[model] = item
+    end
+    item.label.Text = text
+end
+
+local function updateEsp()
+    local seen = {}
+    local _, _, root = getCharacter()
+    local function distance(part)
+        return root and math.floor((part.Position - root.Position).Magnitude) or 0
+    end
+    if espPlayers then
+        for _, other in ipairs(Players:GetPlayers()) do
+            local char = other ~= player and other.Character
+            local part = char and char:FindFirstChild("HumanoidRootPart")
+            if part then
+                showEsp(seen, char, part, other.Name .. " [" .. distance(part) .. "]",
+                    Color3.fromRGB(190, 80, 255))
+            end
+        end
+    end
+    if espFruit then
+        for _, fruit in ipairs(getFruits()) do
+            showEsp(seen, fruit.model, fruit.part, fruit.model.Name .. " [" .. distance(fruit.part) .. "]",
+                Color3.fromRGB(80, 255, 140))
+        end
+    end
+    for key in pairs(espItems) do
+        if not seen[key] then removeEsp(key) end
+    end
+end
+
+local hitboxOn = true
+local originalSizes = {}
+
+-- Client-side only. Whether the game's hit detection uses this size is not verified.
+local function expandHitbox(part)
+    if not hitboxOn then return end
+    if not originalSizes[part] then originalSizes[part] = part.Size end
+    local size = math.max(20, Config.Height * 2 + 10)
+    part.Size = Vector3.new(size, size, size)
+    part.CanCollide = false
+end
+
+local function restoreHitboxes()
+    for part, size in pairs(originalSizes) do
+        if part.Parent then part.Size = size end
+    end
+    originalSizes = {}
+end
+
+local function gatherMobs()
+    if gatherCount < 2 or not isValidEnemy(target) then return end
+    local anchor = target.HumanoidRootPart
+    local taken = 1
+    for _, model in ipairs(target.Parent:GetChildren()) do
+        if taken >= gatherCount then break end
+        if model ~= target and model.Name == target.Name and isValidEnemy(model) then
+            local part = model.HumanoidRootPart
+            if (part.Position - anchor.Position).Magnitude <= 250 then
+                part.CanCollide = false
+                part.AssemblyLinearVelocity = Vector3.zero
+                part.CFrame = anchor.CFrame
+                expandHitbox(part)
+                taken = taken + 1
+            end
+        end
+    end
+end
+
+local attackMode = "Click"
+
+-- UNVERIFIED on the current build: remote names and argument layout are recalled, not measured.
+local function remoteAttack()
+    local modules = ReplicatedStorage:FindFirstChild("Modules")
+    local net = modules and modules:FindFirstChild("Net")
+    local registerAttack = net and net:FindFirstChild("RE/RegisterAttack")
+    local registerHit = net and net:FindFirstChild("RE/RegisterHit")
+    local folder = workspace:FindFirstChild(Config.EnemyFolder)
+    local _, _, root = getCharacter()
+    if not (registerAttack and registerHit and folder and root) then return false end
+    local hits, first = {}, nil
+    for _, model in ipairs(folder:GetChildren()) do
+        local hum = model:FindFirstChildOfClass("Humanoid")
+        local part = model:FindFirstChild("Head") or model:FindFirstChild("HumanoidRootPart")
+        if hum and hum.Health > 0 and part
+            and (part.Position - root.Position).Magnitude <= Config.AttackRange then
+            first = first or part
+            table.insert(hits, { model, part })
+        end
+    end
+    if first then
+        registerAttack:FireServer(0)
+        registerHit:FireServer(first, hits)
+    end
+    return true
+end
+
+local function startQuest()
+    if not Config.QuestName or not Config.QuestLevel then return end
+    local gui = player:FindFirstChild("PlayerGui")
+    local main = gui and gui:FindFirstChild("Main")
+    local quest = main and main:FindFirstChild("Quest")
+    if not quest or quest.Visible then return end
+    local remotes = ReplicatedStorage:FindFirstChild("Remotes")
+    local commF = remotes and remotes:FindFirstChild("CommF_")
+    if not commF then return end
+    local ok, err = pcall(function()
+        commF:InvokeServer("StartQuest", Config.QuestName, Config.QuestLevel)
+    end)
+    if not ok then warn("[AutoFarm] StartQuest failed: " .. tostring(err)) end
+end
+
+-- Recalled from memory, NOT verified on the current build. First Sea, levels 1-189 only.
+local Quests = {
+    { 1, "BanditQuest1", 1, "Bandit" },
+    { 10, "JungleQuest", 1, "Monkey" },
+    { 15, "JungleQuest", 2, "Gorilla" },
+    { 30, "BuggyQuest1", 1, "Pirate" },
+    { 40, "BuggyQuest1", 2, "Brute" },
+    { 60, "DesertQuest", 1, "Desert Bandit" },
+    { 75, "DesertQuest", 2, "Desert Officer" },
+    { 90, "SnowQuest", 1, "Snow Bandit" },
+    { 100, "SnowQuest", 2, "Snowman" },
+    { 120, "MarineQuest2", 1, "Chief Petty Officer" },
+    { 150, "SkyQuest", 1, "Sky Bandit" },
+    { 175, "SkyQuest", 2, "Dark Master" },
+}
+local autoLevel = false
+local currentQuest = nil
+local travelGoal = nil
+
+local HttpService = game:GetService("HttpService")
+local SaveFile = "rezahub_points.json"
+local points = {}
+pcall(function()
+    if isfile and isfile(SaveFile) then points = HttpService:JSONDecode(readfile(SaveFile)) end
+end)
+
+local function savePoint(kind)
+    local _, _, root = getCharacter()
+    if not currentQuest or not root then return false end
+    local position = root.Position
+    points[currentQuest[4] .. ":" .. kind] = { position.X, position.Y, position.Z }
+    pcall(function() writefile(SaveFile, HttpService:JSONEncode(points)) end)
+    return true
+end
+
+local function getPoint(kind)
+    local value = currentQuest and points[currentQuest[4] .. ":" .. kind]
+    return value and Vector3.new(value[1], value[2], value[3])
+end
+
+local function questActive()
+    local gui = player:FindFirstChild("PlayerGui")
+    local main = gui and gui:FindFirstChild("Main")
+    local quest = main and main:FindFirstChild("Quest")
+    return quest ~= nil and quest.Visible
+end
+
+local function pickQuest()
+    local data = player:FindFirstChild("Data")
+    local level = data and data:FindFirstChild("Level")
+    if not level or level.Value >= 190 then return nil end
+    local best = nil
+    for _, quest in ipairs(Quests) do
+        if level.Value >= quest[1] then best = quest end
+    end
+    return best
+end
+
+-- Returns a status text while travelling, or nil when it is time to fight.
+local function handleQuest(root)
+    travelGoal = nil
+    if not currentQuest or not questActive() then currentQuest = pickQuest() end
+    if not currentQuest then
+        Config.MobName, Config.QuestName, Config.QuestLevel = nil, nil, nil
+        return "Không đọc được level hoặc ngoài bảng nhiệm vụ"
+    end
+    Config.QuestName, Config.QuestLevel, Config.MobName = currentQuest[2], currentQuest[3], currentQuest[4]
+    if not questActive() then
+        local npc = getPoint("npc")
+        if npc and (npc - root.Position).Magnitude > 8 then
+            travelGoal = npc
+            return "Đang đến nhận nhiệm vụ: " .. currentQuest[4]
+        end
+        startQuest()
+        return "Đang nhận nhiệm vụ: " .. currentQuest[4]
+    end
+    if not findTarget(root.Position) then
+        travelGoal = getPoint("mob")
+        return travelGoal and "Đang đến bãi quái" or ("Hãy đến bãi " .. currentQuest[4] .. " và lưu điểm")
+    end
+    return nil
+end
+
+local function restoreCollision()
+    for part in pairs(noclipped) do
+        if part.Parent then part.CanCollide = true end
+    end
+    noclipped = {}
+end
+
+local BLACK = Color3.fromRGB(10, 10, 12)
+local PANEL = Color3.fromRGB(22, 20, 28)
+local NEON = Color3.fromRGB(190, 80, 255)
+
+local screen = Instance.new("ScreenGui")
+screen.Name = "RezaHub"
+screen.ResetOnSpawn = false
+screen.DisplayOrder = 999999
+screen.IgnoreGuiInset = true
+local parented = gethui and pcall(function() screen.Parent = gethui() end)
+if not parented then screen.Parent = player:WaitForChild("PlayerGui") end
+print("[RezaHub] 2: gui parent = " .. screen.Parent:GetFullName())
+
+local function make(class, parent, props)
+    local object = Instance.new(class)
+    for key, value in pairs(props) do object[key] = value end
+    object.Parent = parent
+    return object
+end
+
+local function style(object)
+    make("UICorner", object, { CornerRadius = UDim.new(0, 8) })
+    make("UIStroke", object, {
+        Color = NEON,
+        Thickness = 1.5,
+        ApplyStrokeMode = Enum.ApplyStrokeMode.Border,
+    })
+end
+
+local function makeButton(parent, text, position, size)
+    local object = make("TextButton", parent, {
+        Text = text,
+        Position = position,
+        Size = size,
+        BackgroundColor3 = PANEL,
+        TextColor3 = NEON,
+        Font = Enum.Font.GothamBold,
+        TextSize = 14,
+    })
+    style(object)
+    return object
+end
+
+local openButton = makeButton(screen, "RZ", UDim2.new(0, 10, 0.3, 0), UDim2.fromOffset(46, 46))
+openButton:FindFirstChildOfClass("UICorner").CornerRadius = UDim.new(1, 0)
+
+local menu = make("Frame", screen, {
+    AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.5),
+    Size = UDim2.fromOffset(640, 372), BackgroundColor3 = BLACK, Active = true,
+})
+style(menu)
+local view = workspace.CurrentCamera.ViewportSize
+make("UIScale", menu, { Scale = math.min(1, (view.X - 20) / 640, (view.Y - 20) / 372) })
+
+local function label(parent, text, position, size, textSize, color)
+    return make("TextLabel", parent, {
+        Text = text, Position = position, Size = size, BackgroundTransparency = 1,
+        TextColor3 = color or NEON, Font = Enum.Font.GothamBold, TextSize = textSize,
+        TextXAlignment = Enum.TextXAlignment.Left,
+    })
+end
+
+local title = label(menu, "👑 REZAHUB", UDim2.fromOffset(20, 6), UDim2.fromOffset(330, 46), 36)
+title.Font, title.Active = Enum.Font.PermanentMarker, true
+label(menu, "— by: MINHQUAN —", UDim2.fromOffset(110, 50), UDim2.fromOffset(200, 18), 14, Color3.new(1, 1, 1))
+label(menu, "PLAY SMARTER\nBE STRONGER ///", UDim2.fromOffset(390, 20), UDim2.fromOffset(150, 40), 13)
+local minimizeButton = makeButton(menu, "—", UDim2.new(1, -84, 0, 8), UDim2.fromOffset(34, 30))
+local closeButton = makeButton(menu, "X", UDim2.new(1, -44, 0, 8), UDim2.fromOffset(34, 30))
+local statusLabel = label(menu, status, UDim2.new(0, 160, 1, -38), UDim2.new(1, -170, 0, 18), 12,
+    Color3.fromRGB(215, 190, 245))
+local footer = label(menu, "— REZAHUB • by: MINHQUAN —", UDim2.new(0, 0, 1, -20), UDim2.new(1, 0, 0, 16), 12)
+footer.TextXAlignment = Enum.TextXAlignment.Center
+
+local function onClick(object, callback)
+    table.insert(connections, object.Activated:Connect(callback))
+end
+
+local function paint(object, on)
+    object.TextColor3 = on and Color3.new(1, 1, 1) or NEON
+    object.BackgroundColor3 = on and Color3.fromRGB(110, 25, 190) or PANEL
+end
+
+local pages = {}
+local function addPage(name, index)
+    local tab = makeButton(menu, name, UDim2.fromOffset(12, 78 + (index - 1) * 42), UDim2.fromOffset(136, 36))
+    local page = make("ScrollingFrame", menu, {
+        Position = UDim2.fromOffset(160, 78), Size = UDim2.fromOffset(468, 250),
+        BackgroundTransparency = 1, Visible = index == 1, BorderSizePixel = 0,
+        ScrollBarThickness = 3, ScrollBarImageColor3 = NEON,
+        CanvasSize = UDim2.new(), AutomaticCanvasSize = Enum.AutomaticSize.Y,
+    })
+    make("UIListLayout", page, { Padding = UDim.new(0, 6), SortOrder = Enum.SortOrder.LayoutOrder })
+    pages[#pages + 1] = { tab = tab, page = page }
+    paint(tab, index == 1)
+    onClick(tab, function()
+        for _, entry in ipairs(pages) do
+            entry.page.Visible = entry.page == page
+            paint(entry.tab, entry.page == page)
+        end
+    end)
+    return page
+end
+
+local order = 0
+local function addButton(page, text)
+    order = order + 1
+    local object = makeButton(page, text, UDim2.new(), UDim2.new(1, -8, 0, 34))
+    object.LayoutOrder = order
+    return object
+end
+
+local toggles, resets = {}, {}
+local function addToggle(page, name, onChange)
+    local object = addButton(page, name)
+    local track = make("Frame", object, {
+        Position = UDim2.new(1, -54, 0.5, -10), Size = UDim2.fromOffset(44, 20),
+    })
+    make("UICorner", track, { CornerRadius = UDim.new(1, 0) })
+    local knob = make("Frame", track, { Size = UDim2.fromOffset(16, 16), BackgroundColor3 = Color3.new(1, 1, 1) })
+    make("UICorner", knob, { CornerRadius = UDim.new(1, 0) })
+    local toggle = { enabled = false }
+    function toggle.show(value)
+        toggle.enabled = value
+        track.BackgroundColor3 = value and NEON or Color3.fromRGB(60, 50, 80)
+        knob.Position = UDim2.fromOffset(value and 26 or 2, 2)
+    end
+    function toggle.set(value)
+        if toggle.enabled == value then return end
+        toggle.show(value)
+        onChange(value)
+    end
+    toggle.show(false)
+    onClick(object, function() toggle.set(not toggle.enabled) end)
+    table.insert(toggles, toggle)
+    return toggle
+end
+
+local function addCycle(page, name, values, current, onChange)
+    local start = table.find(values, current) or 1
+    local index = start
+    local object = addButton(page, name .. ": " .. tostring(current))
+    local function apply()
+        object.Text = name .. ": " .. tostring(values[index])
+        onChange(values[index])
+    end
+    onClick(object, function()
+        index = index % #values + 1
+        apply()
+    end)
+    table.insert(resets, function()
+        index = start
+        apply()
+    end)
+end
+
+local homePage = addPage("🏠 Home", 1)
+local farmPage = addPage("⚙ Functions", 2)
+local espPage = addPage("🎮 Visuals", 3)
+local settingPage = addPage("⚡ Combat", 4)
+local miscPage = addPage("🛡 Misc", 5)
+local aboutPage = addPage("ℹ About", 6)
+local fruitPage, questPage = farmPage, farmPage
+addToggle(questPage, "Auto NV theo lv", function(on)
+    autoLevel = on
+    currentQuest, travelGoal, target = nil, nil, nil
+    if on then
+        currentQuest = pickQuest()
+    else
+        Config.MobName, Config.QuestName, Config.QuestLevel = nil, nil, nil
+    end
+end)
+local function addSave(text, kind)
+    local object = addButton(questPage, text)
+    onClick(object, function()
+        if not currentQuest then currentQuest = pickQuest() end
+        object.Text = savePoint(kind) and ("Đã lưu: " .. currentQuest[4]) or "Chưa lưu được"
+        task.delay(1.5, function() object.Text = text end)
+    end)
+end
+addSave("Lưu điểm nhận NV", "npc")
+addSave("Lưu bãi quái", "mob")
+
+local farm
+local function setRunning(value)
+    running = value
+    farm.show(value)
+    if not running then
+        target = nil
+        travelGoal = nil
+        restoreCollision()
+        restoreHitboxes()
+    end
+end
+farm = addToggle(farmPage, "Auto Farm", setRunning)
+local mobButton = addButton(farmPage, "Chọn quái: Gần nhất")
+onClick(mobButton, function()
+    if autoLevel then
+        mobButton.Text = "Tắt Auto NV để tự chọn quái"
+        return
+    end
+    local names, seen = {}, {}
+    local folder = workspace:FindFirstChild(Config.EnemyFolder)
+    for _, model in ipairs(folder and folder:GetChildren() or {}) do
+        local name = model.Name:gsub(" %[.*$", "")
+        if not seen[name] then
+            seen[name] = true
+            table.insert(names, name)
+        end
+    end
+    table.sort(names)
+    local index = table.find(names, Config.MobName) or 0
+    Config.MobName = names[index + 1]
+    target = nil
+    mobButton.Text = "Chọn quái: " .. (Config.MobName or "Gần nhất")
+end)
+addCycle(farmPage, "Khoảng cách aura", { 300, 600, 1000, 3000 }, Config.AuraRange, function(v)
+    Config.AuraRange = v
+    target = nil
+end)
+addCycle(settingPage, "Hitbox to", { "BẬT", "TẮT" }, "BẬT", function(v)
+    hitboxOn = v == "BẬT"
+    if not hitboxOn then restoreHitboxes() end
+end)
+addCycle(settingPage, "Kiểu đánh", { "Click", "Cả hai", "Remote" }, attackMode, function(v) attackMode = v end)
+addCycle(settingPage, "Giãn đòn (giây)", { 0.05, 0.02, 0.1, 0.2 }, Config.AttackDelay, function(v) Config.AttackDelay = v end)
+addCycle(settingPage, "Gom quái (con)", { 1, 2, 3 }, gatherCount, function(v) gatherCount = v end)
+addCycle(settingPage, "Độ cao", { 5, 10, 15, 20 }, Config.Height, function(v) Config.Height = v end)
+
+addToggle(espPage, "ESP người chơi", function(on) espPlayers = on end)
+addToggle(espPage, "ESP trái", function(on) espFruit = on end)
+addToggle(fruitPage, "Tự lụm trái", function(on) autoFruit = on end)
+addCycle(settingPage, "Tốc độ bay", { 250, 300, 150, 200 }, Config.MoveSpeed, function(v) Config.MoveSpeed = v end)
+
+local antiAfk, infiniteJump = false, false
+addToggle(miscPage, "Chống AFK", function(on) antiAfk = on end)
+table.insert(connections, player.Idled:Connect(function()
+    if antiAfk then
+        VirtualUser:CaptureController()
+        VirtualUser:ClickButton2(Vector2.new())
+    end
+end))
+addToggle(miscPage, "Nhảy vô hạn", function(on) infiniteJump = on end)
+table.insert(connections, UserInputService.JumpRequest:Connect(function()
+    local _, hum = getCharacter()
+    if infiniteJump and hum then hum:ChangeState(Enum.HumanoidStateType.Jumping) end
+end))
+addCycle(miscPage, "Tốc độ chạy", { 16, 50, 80 }, 16, function(v)
+    local _, hum = getCharacter()
+    if hum then hum.WalkSpeed = v end
+end)
+onClick(addButton(miscPage, "Vào lại server"), function()
+    game:GetService("TeleportService"):TeleportToPlaceInstance(game.PlaceId, game.JobId, player)
+end)
+onClick(addButton(miscPage, "Tắt script"), function() env.AutoFarmStop() end)
+
+local Lighting = game:GetService("Lighting")
+local saved, lagFix = {}, false
+local function set(object, property, value)
+    pcall(function()
+        saved[object] = saved[object] or {}
+        if saved[object][property] == nil then saved[object][property] = object[property] end
+        object[property] = value
+    end)
+end
+
+local lagLevel, generation = 0, 0
+
+-- The percentages are effect tiers, not a measured FPS gain.
+local function simplify(object)
+    if object:IsA("ParticleEmitter") or object:IsA("Trail") or object:IsA("Smoke")
+        or object:IsA("Fire") or object:IsA("Sparkles") then
+        set(object, "Enabled", false)
+    elseif object:IsA("PostEffect") then
+        if lagLevel >= 50 then set(object, "Enabled", false) end
+    elseif object:IsA("Decal") or object:IsA("Texture") then
+        if lagLevel >= 80 then set(object, "Transparency", 1) end
+    elseif object:IsA("BasePart") and not object:IsA("Terrain") then
+        if lagLevel >= 60 then
+            set(object, "CastShadow", false)
+            set(object, "Reflectance", 0)
+        end
+        if lagLevel >= 70 then set(object, "Material", Enum.Material.SmoothPlastic) end
+        if lagLevel >= 90 and object:IsA("MeshPart") then set(object, "TextureID", "") end
+    end
+end
+
+local plainSimplify = simplify
+simplify = function(object)
+    plainSimplify(object)
+    if lagLevel < 100 then return end
+    if object:IsA("Shirt") then
+        set(object, "ShirtTemplate", "")
+    elseif object:IsA("Pants") then
+        set(object, "PantsTemplate", "")
+    elseif object:IsA("Beam") or object:IsA("Light") then
+        set(object, "Enabled", false)
+    elseif object:IsA("BasePart") and object.Parent:IsA("Accessory") then
+        set(object, "Transparency", 1)
+    elseif object:IsA("Explosion") then
+        set(object, "Visible", false)
+    end
+end
+
+local function restore()
+    for object, properties in pairs(saved) do
+        for property, value in pairs(properties) do
+            pcall(function() object[property] = value end)
+        end
+    end
+    saved = {}
+end
+
+local function setLagLevel(level)
+    generation = generation + 1
+    local current = generation
+    restore()
+    lagLevel, lagFix = level, level > 0
+    if not lagFix then return end
+    if level >= 50 then set(Lighting, "GlobalShadows", false) end
+    local terrain = workspace:FindFirstChildOfClass("Terrain")
+    if terrain and level >= 90 then
+        set(terrain, "WaterWaveSize", 0)
+        set(terrain, "WaterWaveSpeed", 0)
+        set(terrain, "WaterReflectance", 0)
+    end
+    for _, object in ipairs(Lighting:GetDescendants()) do simplify(object) end
+    if level >= 100 then
+        pcall(function() set(settings().Rendering, "QualityLevel", Enum.QualityLevel.Level01) end)
+        set(Lighting, "FogEnd", 1000000)
+        if terrain then set(terrain, "Decoration", false) end
+    end
+    task.spawn(function()
+        for index, object in ipairs(workspace:GetDescendants()) do
+            if current ~= generation then return end
+            simplify(object)
+            if index % 1000 == 0 then task.wait() end
+        end
+    end)
+end
+
+table.insert(connections, workspace.DescendantAdded:Connect(function(object)
+    if lagFix then task.defer(simplify, object) end
+end))
+
+addCycle(miscPage, "Fix lag %", { 0, 40, 50, 60, 70, 80, 90, 100 }, 0, setLagLevel)
+
+local function addInfo(page, text, height)
+    local info = addButton(page, text)
+    info.Size, info.AutoButtonColor, info.TextWrapped = UDim2.new(1, -8, 0, height), false, true
+    return info
+end
+addInfo(homePage, "★ Script: Rezahub\n👤 Author: MinhQuan\n💎 Version: 1.0\n✔ Status: Ready!", 100)
+local function setAll(value)
+    for _, toggle in ipairs(toggles) do toggle.set(value) end
+end
+onClick(addButton(homePage, "⚡ Bật tất cả"), function() setAll(true) end)
+onClick(addButton(homePage, "⊘ Tắt tất cả"), function() setAll(false) end)
+onClick(addButton(homePage, "⟳ Khôi phục mặc định"), function()
+    setAll(false)
+    for _, reset in ipairs(resets) do reset() end
+end)
+onClick(addButton(homePage, "🗑 Xóa dữ liệu"), function()
+    points = {}
+    pcall(function() delfile(SaveFile) end)
+end)
+addInfo(aboutPage, "REZAHUB • by: MINHQUAN\nRightShift: mở menu | RightControl: auto farm", 60)
+
+local function toggleMenu()
+    menu.Visible = not menu.Visible
+end
+onClick(openButton, toggleMenu)
+onClick(minimizeButton, toggleMenu)
+onClick(closeButton, function() env.AutoFarmStop() end)
+
+local dragInput, dragStart, menuStart = nil, nil, nil
+table.insert(connections, title.InputBegan:Connect(function(input)
+    if input.UserInputType == Enum.UserInputType.MouseButton1
+        or input.UserInputType == Enum.UserInputType.Touch then
+        dragInput, dragStart, menuStart = input, input.Position, menu.Position
+    end
+end))
+table.insert(connections, UserInputService.InputChanged:Connect(function(input)
+    if not dragInput then return end
+    local isMouse = dragInput.UserInputType == Enum.UserInputType.MouseButton1
+        and input.UserInputType == Enum.UserInputType.MouseMovement
+    if isMouse or input == dragInput then
+        local delta = input.Position - dragStart
+        menu.Position = UDim2.new(menuStart.X.Scale, menuStart.X.Offset + delta.X,
+            menuStart.Y.Scale, menuStart.Y.Offset + delta.Y)
+    end
+end))
+table.insert(connections, UserInputService.InputEnded:Connect(function(input)
+    if input == dragInput or (dragInput and input.UserInputType == Enum.UserInputType.MouseButton1) then
+        dragInput = nil
+    end
+end))
+
+table.insert(connections, UserInputService.InputBegan:Connect(function(input, processed)
+    if processed then return end
+    if input.KeyCode == Config.ToggleKey then
+        setRunning(not running)
+    elseif input.KeyCode == Enum.KeyCode.RightShift then
+        toggleMenu()
+    end
+end))
+
+local function hasFruitTarget()
+    return autoFruit and fruitTarget ~= nil and fruitTarget.model.Parent == workspace
+        and fruitTarget.part.Parent ~= nil
+end
+
+table.insert(connections, RunService.Stepped:Connect(function()
+    if not running and not hasFruitTarget() then
+        if next(noclipped) then restoreCollision() end
+        return
+    end
+    local char = getCharacter()
+    if not char then return end
+    for _, part in ipairs(char:GetDescendants()) do
+        if part:IsA("BasePart") and part.CanCollide then
+            noclipped[part] = true
+            part.CanCollide = false
+        end
+    end
+end))
+
+table.insert(connections, RunService.Heartbeat:Connect(function(dt)
+    local goal
+    if hasFruitTarget() then
+        goal = fruitTarget.part.Position
+    elseif running and travelGoal then
+        goal = travelGoal
+    elseif running and isValidEnemy(target) then
+        goal = target.HumanoidRootPart.Position + Vector3.new(0, Config.Height, 0)
+        expandHitbox(target.HumanoidRootPart)
+        gatherMobs()
+    end
+    if not goal then return end
+    local _, _, root = getCharacter()
+    if not root then return end
+    local offset = goal - root.Position
+    local step = Config.MoveSpeed * dt
+    local nextPos = goal
+    if offset.Magnitude > step then
+        nextPos = root.Position + offset.Unit * step
+    end
+    root.AssemblyLinearVelocity = Vector3.zero
+    root.CFrame = CFrame.new(nextPos)
+end))
+
+task.spawn(function()
+    while alive do
+        fruitTarget = nil
+        local _, _, root = getCharacter()
+        if autoFruit and root then
+            local best = math.huge
+            for _, fruit in ipairs(getFruits()) do
+                local dist = (fruit.part.Position - root.Position).Magnitude
+                if dist < best then fruitTarget, best = fruit, dist end
+            end
+            if fruitTarget and best < 8 and firetouchinterest then
+                firetouchinterest(root, fruitTarget.part, 0)
+                firetouchinterest(root, fruitTarget.part, 1)
+            end
+        end
+        updateEsp()
+        task.wait(0.5)
+    end
+end)
+
+env.AutoFarmStop = function()
+    alive = false
+    setRunning(false)
+    setLagLevel(0)
+    espPlayers, espFruit, autoFruit = false, false, false
+    for key in pairs(espItems) do removeEsp(key) end
+    for _, connection in ipairs(connections) do connection:Disconnect() end
+    screen:Destroy()
+    env.AutoFarmStop = nil
+end
+
+task.spawn(function()
+    while alive do
+        local char, hum, root = getCharacter()
+        status = running and "Đang chờ nhân vật" or "Đang tắt"
+        if running and char and not hasFruitTarget() then
+            local travel = nil
+            if autoLevel then
+                travel = handleQuest(root)
+            else
+                travelGoal = nil
+                startQuest()
+            end
+            if travel then
+                target = nil
+            elseif not isValidEnemy(target) then target = findTarget(root.Position) end
+            if travel then
+                status = travel
+            elseif not target then
+                status = "Không thấy quái, hãy lại gần bãi quái"
+            else
+                local tool = equipWeapon(char, hum)
+                local dist = (target.HumanoidRootPart.Position - root.Position).Magnitude
+                if not tool then
+                    status = "Không tìm thấy melee"
+                else
+                    status = string.format("%s | %s | %d studs", target.Name, tool.Name, math.floor(dist))
+                    if dist <= Config.AttackRange then
+                        if attackMode ~= "Click" then
+                            local ok, found = pcall(remoteAttack)
+                            if not ok then
+                                warn("[RezaHub] remote lỗi: " .. tostring(found))
+                                status = "Remote bị lỗi, xem F9"
+                            elseif not found then
+                                status = "Không thấy remote đánh"
+                            end
+                        end
+                        if attackMode ~= "Remote" then
+                            tool:Activate()
+                            click()
+                        end
+                    end
+                end
+            end
+        end
+        if alive then statusLabel.Text = status end
+        task.wait(Config.AttackDelay)
+    end
+end)
+print("[RezaHub] 3: loaded")
