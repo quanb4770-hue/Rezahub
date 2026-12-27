@@ -1,0 +1,279 @@
+
+-- REZA HUB (by minhquan)
+-- Dark Purple GUI
+-- Roblox Studio | LocalScript
+
+local Players = game:GetService("Players")
+local TweenService = game:GetService("TweenService")
+
+local player = Players.LocalPlayer
+local gui = Instance.new("ScreenGui")
+gui.Name = "REZA_HUB"
+gui.ResetOnSpawn = false
+gui.Parent = player:WaitForChild("PlayerGui")
+
+local purple = Color3.fromRGB(155, 70, 255)
+local black = Color3.fromRGB(13, 13, 18)
+local panel = Color3.fromRGB(23, 21, 31)
+local white = Color3.fromRGB(240, 235, 255)
+
+local main = Instance.new("Frame")
+main.Size = UDim2.fromOffset(510, 340)
+main.Position = UDim2.new(0.5, -255, 0.5, -170)
+main.BackgroundColor3 = black
+main.BorderSizePixel = 0
+main.Parent = gui
+
+Instance.new("UICorner", main).CornerRadius =
+    UDim.new(0, 12)
+
+local stroke = Instance.new("UIStroke")
+stroke.Color = purple
+stroke.Thickness = 1.5
+stroke.Parent = main
+
+-- Header
+local header = Instance.new("Frame")
+header.Size = UDim2.new(1, 0, 0, 55)
+header.BackgroundColor3 = panel
+header.BorderSizePixel = 0
+header.Parent = main
+
+Instance.new("UICorner", header).CornerRadius =
+    UDim.new(0, 12)
+
+local title = Instance.new("TextLabel")
+title.Size = UDim2.new(1, -100, 0, 27)
+title.Position = UDim2.fromOffset(15, 5)
+title.BackgroundTransparency = 1
+title.Text = "REZA HUB"
+title.TextColor3 = purple
+title.TextSize = 23
+title.Font = Enum.Font.GothamBold
+title.TextXAlignment = Enum.TextXAlignment.Left
+title.Parent = header
+
+local author = Instance.new("TextLabel")
+author.Size = UDim2.new(1, -100, 0, 17)
+author.Position = UDim2.fromOffset(16, 31)
+author.BackgroundTransparency = 1
+author.Text = "by minhquan"
+author.TextColor3 = white
+author.TextSize = 11
+author.Font = Enum.Font.Gotham
+author.TextXAlignment = Enum.TextXAlignment.Left
+author.Parent = header
+
+-- Close button
+local close = Instance.new("TextButton")
+close.Size = UDim2.fromOffset(35, 35)
+close.Position = UDim2.new(1, -43, 0, 10)
+close.BackgroundColor3 = Color3.fromRGB(65, 30, 85)
+close.Text = "X"
+close.TextColor3 = white
+close.Font = Enum.Font.GothamBold
+close.TextSize = 15
+close.Parent = header
+
+Instance.new("UICorner", close).CornerRadius =
+    UDim.new(0, 8)
+
+close.MouseButton1Click:Connect(function()
+    gui:Destroy()
+end)
+
+-- Sidebar
+local sidebar = Instance.new("Frame")
+sidebar.Position = UDim2.fromOffset(10, 65)
+sidebar.Size = UDim2.fromOffset(125, 265)
+sidebar.BackgroundColor3 = panel
+sidebar.Parent = main
+
+Instance.new("UICorner", sidebar).CornerRadius =
+    UDim.new(0, 9)
+
+local sideLayout = Instance.new("UIListLayout")
+sideLayout.Padding = UDim.new(0, 7)
+sideLayout.HorizontalAlignment =
+    Enum.HorizontalAlignment.Center
+sideLayout.SortOrder = Enum.SortOrder.LayoutOrder
+sideLayout.Parent = sidebar
+
+local sidePadding = Instance.new("UIPadding")
+sidePadding.PaddingTop = UDim.new(0, 10)
+sidePadding.Parent = sidebar
+
+-- Content
+local content = Instance.new("Frame")
+content.Position = UDim2.fromOffset(145, 65)
+content.Size = UDim2.new(1, -155, 1, -75)
+content.BackgroundTransparency = 1
+content.Parent = main
+
+local tabs = {}
+local pages = {}
+
+local function createTab(name)
+    local button = Instance.new("TextButton")
+    button.Size = UDim2.fromOffset(110, 36)
+    button.BackgroundColor3 = panel
+    button.Text = name
+    button.TextColor3 = white
+    button.TextSize = 12
+    button.Font = Enum.Font.GothamBold
+    button.Parent = sidebar
+
+    Instance.new("UICorner", button).CornerRadius =
+        UDim.new(0, 7)
+
+    local page = Instance.new("ScrollingFrame")
+    page.Size = UDim2.fromScale(1, 1)
+    page.BackgroundTransparency = 1
+    page.BorderSizePixel = 0
+    page.ScrollBarThickness = 3
+    page.ScrollBarImageColor3 = purple
+    page.Visible = false
+    page.CanvasSize = UDim2.new()
+    page.AutomaticCanvasSize = Enum.AutomaticSize.Y
+    page.Parent = content
+
+    local layout = Instance.new("UIListLayout")
+    layout.Padding = UDim.new(0, 8)
+    layout.Parent = page
+
+    local padding = Instance.new("UIPadding")
+    padding.PaddingRight = UDim.new(0, 5)
+    padding.Parent = page
+
+    tabs[name] = button
+    pages[name] = page
+
+    button.MouseButton1Click:Connect(function()
+        for tabName, tabButton in pairs(tabs) do
+            pages[tabName].Visible = false
+            tabButton.BackgroundColor3 = panel
+        end
+
+        page.Visible = true
+        button.BackgroundColor3 =
+            Color3.fromRGB(75, 35, 110)
+    end)
+
+    return page
+end
+
+local function addToggle(page, name)
+    local state = false
+
+    local button = Instance.new("TextButton")
+    button.Size = UDim2.new(1, -5, 0, 43)
+    button.BackgroundColor3 = panel
+    button.Text = ""
+    button.Parent = page
+
+    Instance.new("UICorner", button).CornerRadius =
+        UDim.new(0, 8)
+
+    local label = Instance.new("TextLabel")
+    label.Position = UDim2.fromOffset(12, 0)
+    label.Size = UDim2.new(1, -85, 1, 0)
+    label.BackgroundTransparency = 1
+    label.Text = name
+    label.TextColor3 = white
+    label.TextSize = 13
+    label.Font = Enum.Font.GothamMedium
+    label.TextXAlignment = Enum.TextXAlignment.Left
+    label.Parent = button
+
+    local switch = Instance.new("TextLabel")
+    switch.Size = UDim2.fromOffset(48, 25)
+    switch.Position = UDim2.new(1, -58, 0.5, -12)
+    switch.BackgroundColor3 =
+        Color3.fromRGB(65, 60, 70)
+    switch.Text = "OFF"
+    switch.TextColor3 = white
+    switch.TextSize = 10
+    switch.Font = Enum.Font.GothamBold
+    switch.Parent = button
+
+    Instance.new("UICorner", switch).CornerRadius =
+        UDim.new(1, 0)
+
+    button.MouseButton1Click:Connect(function()
+        state = not state
+
+        switch.Text = state and "ON" or "OFF"
+        switch.BackgroundColor3 = state
+            and purple
+            or Color3.fromRGB(65, 60, 70)
+
+        print("[REZA HUB]", name, state)
+    end)
+end
+
+-- Tabs
+local farm = createTab("FARM")
+local fruit = createTab("FRUIT")
+local playerTab = createTab("PLAYER")
+local settings = createTab("SETTINGS")
+
+-- FARM
+addToggle(farm, "Auto Farm")
+addToggle(farm, "Auto Quest")
+addToggle(farm, "Auto Collect")
+
+-- FRUIT
+addToggle(fruit, "Fruit Finder")
+addToggle(fruit, "Fruit ESP")
+
+-- PLAYER
+addToggle(playerTab, "NPC ESP")
+addToggle(playerTab, "Player ESP")
+
+-- SETTINGS
+addToggle(settings, "Compact Mode")
+
+-- Default tab
+tabs["FARM"].BackgroundColor3 =
+    Color3.fromRGB(75, 35, 110)
+pages["FARM"].Visible = true
+
+-- Drag window
+local dragging = false
+local dragStart, startPos
+
+header.InputBegan:Connect(function(input)
+    if input.UserInputType == Enum.UserInputType.MouseButton1
+        or input.UserInputType == Enum.UserInputType.Touch then
+
+        dragging = true
+        dragStart = input.Position
+        startPos = main.Position
+    end
+end)
+
+header.InputEnded:Connect(function(input)
+    if input.UserInputType == Enum.UserInputType.MouseButton1
+        or input.UserInputType == Enum.UserInputType.Touch then
+        dragging = false
+    end
+end)
+
+game:GetService("UserInputService").InputChanged:Connect(function(input)
+    if dragging then
+        if input.UserInputType == Enum.UserInputType.MouseMovement
+            or input.UserInputType == Enum.UserInputType.Touch then
+
+            local delta = input.Position - dragStart
+
+            main.Position = UDim2.new(
+                startPos.X.Scale,
+                startPos.X.Offset + delta.X,
+                startPos.Y.Scale,
+                startPos.Y.Offset + delta.Y
+            )
+        end
+    end
+end)
+
+print("REZA HUB loaded!")
