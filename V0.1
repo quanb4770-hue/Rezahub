@@ -1,0 +1,288 @@
+local Players = game:GetService("Players")
+local RunService = game:GetService("RunService")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local UserInputService = game:GetService("UserInputService")
+local VirtualUser = game:GetService("VirtualUser")
+
+-- Game-dependent names below are NOT verified on the current Blox Fruits build.
+local Config = {
+    EnemyFolder = "Enemies",   -- folder under workspace
+    MobName = nil,             -- e.g. exact name seen in workspace.Enemies; nil = nearest enemy
+    WeaponName = nil,          -- exact Tool name; nil = first Tool found
+    QuestName = nil,           -- unset: auto quest stays off
+    QuestLevel = nil,          -- unset: auto quest stays off
+    Height = 25,               -- studs above the target
+    MoveSpeed = 250,           -- studs per second
+    AttackRange = 40,
+    AttackDelay = 0.2,
+    ToggleKey = Enum.KeyCode.RightControl,
+}
+
+local env = (getgenv and getgenv()) or _G
+if env.AutoFarmStop then env.AutoFarmStop() end
+
+local player = Players.LocalPlayer
+local running, alive = false, true
+local target = nil
+local connections = {}
+local noclipped = {}
+
+local function getCharacter()
+    local char = player.Character
+    if not char then return nil end
+    local hum = char:FindFirstChildOfClass("Humanoid")
+    local root = char:FindFirstChild("HumanoidRootPart")
+    if not hum or not root or hum.Health <= 0 then return nil end
+    return char, hum, root
+end
+
+local function isValidEnemy(model)
+    local folder = workspace:FindFirstChild(Config.EnemyFolder)
+    if not model or not folder or model.Parent ~= folder then return false end
+    if Config.MobName and model.Name ~= Config.MobName then return false end
+    local hum = model:FindFirstChildOfClass("Humanoid")
+    return hum ~= nil and hum.Health > 0 and model:FindFirstChild("HumanoidRootPart") ~= nil
+end
+
+local function findTarget(origin)
+    local folder = workspace:FindFirstChild(Config.EnemyFolder)
+    if not folder then return nil end
+    local best, bestDist = nil, math.huge
+    for _, model in ipairs(folder:GetChildren()) do
+        if isValidEnemy(model) then
+            local dist = (model.HumanoidRootPart.Position - origin).Magnitude
+            if dist < bestDist then best, bestDist = model, dist end
+        end
+    end
+    return best
+end
+
+local function equipWeapon(char, hum)
+    local held = char:FindFirstChildOfClass("Tool")
+    if held and (not Config.WeaponName or held.Name == Config.WeaponName) then return held end
+    local backpack = player:FindFirstChild("Backpack")
+    if not backpack then return nil end
+    local tool
+    if Config.WeaponName then
+        tool = backpack:FindFirstChild(Config.WeaponName)
+    else
+        tool = backpack:FindFirstChildOfClass("Tool")
+    end
+    if tool then hum:EquipTool(tool) end
+    return tool
+end
+
+local function startQuest()
+    if not Config.QuestName or not Config.QuestLevel then return end
+    local gui = player:FindFirstChild("PlayerGui")
+    local main = gui and gui:FindFirstChild("Main")
+    local quest = main and main:FindFirstChild("Quest")
+    if not quest or quest.Visible then return end
+    local remotes = ReplicatedStorage:FindFirstChild("Remotes")
+    local commF = remotes and remotes:FindFirstChild("CommF_")
+    if not commF then return end
+    local ok, err = pcall(function()
+        commF:InvokeServer("StartQuest", Config.QuestName, Config.QuestLevel)
+    end)
+    if not ok then warn("[AutoFarm] StartQuest failed: " .. tostring(err)) end
+end
+
+local function restoreCollision()
+    for part in pairs(noclipped) do
+        if part.Parent then part.CanCollide = true end
+    end
+    noclipped = {}
+end
+
+local BLACK = Color3.fromRGB(10, 10, 12)
+local PANEL = Color3.fromRGB(22, 20, 28)
+local NEON = Color3.fromRGB(190, 80, 255)
+
+local screen = Instance.new("ScreenGui")
+screen.Name = "RezaHub"
+screen.ResetOnSpawn = false
+screen.Parent = player:WaitForChild("PlayerGui")
+
+local function make(class, parent, props)
+    local object = Instance.new(class)
+    for key, value in pairs(props) do object[key] = value end
+    object.Parent = parent
+    return object
+end
+
+local function style(object)
+    make("UICorner", object, { CornerRadius = UDim.new(0, 8) })
+    make("UIStroke", object, {
+        Color = NEON,
+        Thickness = 1.5,
+        ApplyStrokeMode = Enum.ApplyStrokeMode.Border,
+    })
+end
+
+local function makeButton(parent, text, position, size)
+    local object = make("TextButton", parent, {
+        Text = text,
+        Position = position,
+        Size = size,
+        BackgroundColor3 = PANEL,
+        TextColor3 = NEON,
+        Font = Enum.Font.GothamBold,
+        TextSize = 14,
+    })
+    style(object)
+    return object
+end
+
+local openButton = makeButton(screen, "RZ", UDim2.new(0, 10, 0.3, 0), UDim2.fromOffset(46, 46))
+
+local menu = make("Frame", screen, {
+    Position = UDim2.new(0.5, -130, 0.5, -105),
+    Size = UDim2.fromOffset(260, 210),
+    BackgroundColor3 = BLACK,
+    Active = true,
+})
+style(menu)
+
+local title = make("TextLabel", menu, {
+    Text = "Reza Hub (by:minhquan)",
+    Size = UDim2.new(1, -44, 0, 40),
+    Position = UDim2.fromOffset(10, 0),
+    BackgroundTransparency = 1,
+    TextColor3 = NEON,
+    Font = Enum.Font.GothamBold,
+    TextSize = 15,
+    TextXAlignment = Enum.TextXAlignment.Left,
+    Active = true,
+})
+
+local closeButton = makeButton(menu, "X", UDim2.new(1, -36, 0, 6), UDim2.fromOffset(28, 28))
+local button = makeButton(menu, "Auto Farm: OFF", UDim2.fromOffset(12, 48), UDim2.new(1, -24, 0, 36))
+local heightButton = makeButton(menu, "Độ cao: " .. Config.Height, UDim2.fromOffset(12, 90), UDim2.new(1, -24, 0, 32))
+local speedButton = makeButton(menu, "Tốc độ bay: " .. Config.MoveSpeed, UDim2.fromOffset(12, 128), UDim2.new(1, -24, 0, 32))
+local unloadButton = makeButton(menu, "Tắt script", UDim2.fromOffset(12, 166), UDim2.new(1, -24, 0, 32))
+
+local function setRunning(value)
+    running = value
+    button.Text = running and "Auto Farm: ON" or "Auto Farm: OFF"
+    button.TextColor3 = running and BLACK or NEON
+    button.BackgroundColor3 = running and NEON or PANEL
+    if not running then
+        target = nil
+        restoreCollision()
+    end
+end
+
+local function nextValue(list, current)
+    for index, value in ipairs(list) do
+        if value == current then return list[index % #list + 1] end
+    end
+    return list[1]
+end
+
+local function toggleMenu()
+    menu.Visible = not menu.Visible
+end
+
+table.insert(connections, openButton.Activated:Connect(toggleMenu))
+table.insert(connections, closeButton.Activated:Connect(toggleMenu))
+table.insert(connections, button.Activated:Connect(function()
+    setRunning(not running)
+end))
+table.insert(connections, heightButton.Activated:Connect(function()
+    Config.Height = nextValue({ 15, 20, 25, 30 }, Config.Height)
+    heightButton.Text = "Độ cao: " .. Config.Height
+end))
+table.insert(connections, speedButton.Activated:Connect(function()
+    Config.MoveSpeed = nextValue({ 150, 200, 250, 300 }, Config.MoveSpeed)
+    speedButton.Text = "Tốc độ bay: " .. Config.MoveSpeed
+end))
+table.insert(connections, unloadButton.Activated:Connect(function()
+    env.AutoFarmStop()
+end))
+
+local dragInput, dragStart, menuStart = nil, nil, nil
+table.insert(connections, title.InputBegan:Connect(function(input)
+    if input.UserInputType == Enum.UserInputType.MouseButton1
+        or input.UserInputType == Enum.UserInputType.Touch then
+        dragInput, dragStart, menuStart = input, input.Position, menu.Position
+    end
+end))
+table.insert(connections, UserInputService.InputChanged:Connect(function(input)
+    if not dragInput then return end
+    local isMouse = dragInput.UserInputType == Enum.UserInputType.MouseButton1
+        and input.UserInputType == Enum.UserInputType.MouseMovement
+    if isMouse or input == dragInput then
+        local delta = input.Position - dragStart
+        menu.Position = UDim2.new(menuStart.X.Scale, menuStart.X.Offset + delta.X,
+            menuStart.Y.Scale, menuStart.Y.Offset + delta.Y)
+    end
+end))
+table.insert(connections, UserInputService.InputEnded:Connect(function(input)
+    if input == dragInput or (dragInput and input.UserInputType == Enum.UserInputType.MouseButton1) then
+        dragInput = nil
+    end
+end))
+
+table.insert(connections, UserInputService.InputBegan:Connect(function(input, processed)
+    if processed then return end
+    if input.KeyCode == Config.ToggleKey then
+        setRunning(not running)
+    elseif input.KeyCode == Enum.KeyCode.RightShift then
+        toggleMenu()
+    end
+end))
+
+table.insert(connections, RunService.Stepped:Connect(function()
+    if not running then return end
+    local char = getCharacter()
+    if not char then return end
+    for _, part in ipairs(char:GetDescendants()) do
+        if part:IsA("BasePart") and part.CanCollide then
+            noclipped[part] = true
+            part.CanCollide = false
+        end
+    end
+end))
+
+table.insert(connections, RunService.Heartbeat:Connect(function(dt)
+    if not running or not isValidEnemy(target) then return end
+    local _, _, root = getCharacter()
+    if not root then return end
+    local goal = target.HumanoidRootPart.Position + Vector3.new(0, Config.Height, 0)
+    local offset = goal - root.Position
+    local step = Config.MoveSpeed * dt
+    local nextPos = goal
+    if offset.Magnitude > step then
+        nextPos = root.Position + offset.Unit * step
+    end
+    root.AssemblyLinearVelocity = Vector3.zero
+    root.CFrame = CFrame.new(nextPos)
+end))
+
+env.AutoFarmStop = function()
+    alive = false
+    setRunning(false)
+    for _, connection in ipairs(connections) do connection:Disconnect() end
+    screen:Destroy()
+    env.AutoFarmStop = nil
+end
+
+task.spawn(function()
+    while alive do
+        local char, hum, root = getCharacter()
+        if running and char then
+            startQuest()
+            if not isValidEnemy(target) then target = findTarget(root.Position) end
+            if target then
+                local tool = equipWeapon(char, hum)
+                local dist = (target.HumanoidRootPart.Position - root.Position).Magnitude
+                if tool and dist <= Config.AttackRange then
+                    tool:Activate()
+                    VirtualUser:CaptureController()
+                    VirtualUser:ClickButton1(Vector2.new())
+                end
+            end
+        end
+        task.wait(Config.AttackDelay)
+    end
+end)
