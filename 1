@@ -1,0 +1,256 @@
+
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>REZAHUB by MINHQUAN</title>
+<style>
+*{box-sizing:border-box}
+body{
+ margin:0;padding:12px;background:#030006;
+ color:white;font-family:Arial,sans-serif;
+}
+.app{
+ max-width:760px;margin:auto;
+ background:#08040e;
+ border:1px solid #a000ff;
+ border-radius:18px;
+ overflow:hidden;
+ box-shadow:0 0 25px #7500c9;
+}
+header{
+ padding:20px 12px;
+ display:flex;align-items:center;
+ justify-content:space-between;
+ border-bottom:1px solid #7600b5;
+ background:linear-gradient(110deg,#10051b,#050008);
+}
+.logo{
+ font-size:clamp(27px,6vw,43px);
+ font-weight:1000;font-style:italic;
+ color:#d78aff;
+ text-shadow:0 0 8px #ad00ff,0 0 22px #8a00ff;
+}
+.by{font-size:12px;color:#d4a1ff;text-align:center}
+.slogan{font-size:10px;color:#bc55ff;text-align:right}
+.layout{display:flex;min-height:430px}
+nav{
+ width:125px;flex-shrink:0;
+ padding:12px 7px;
+ border-right:1px solid #4c146b;
+ background:#09050e;
+}
+nav button{
+ display:block;width:100%;
+ margin-bottom:9px;padding:13px 4px;
+ border-radius:10px;
+ border:1px solid #44105f;
+ background:#100919;color:#d6a0ff;
+ font-size:12px;font-weight:bold;
+}
+nav button.active{
+ background:linear-gradient(120deg,#7900bd,#a000ff);
+ color:white;border-color:#e0a0ff;
+ box-shadow:0 0 14px #a000ff;
+}
+main{flex:1;min-width:0;padding:13px}
+.heading{
+ color:#dba0ff;font-size:18px;
+ font-weight:bold;margin:8px 0 12px;
+}
+.panel{
+ background:linear-gradient(130deg,#10091a,#08040e);
+ border:1px solid #60128c;
+ border-radius:13px;padding:13px;
+ margin-bottom:13px;
+ box-shadow:inset 0 0 12px #180726;
+}
+.info{
+ display:grid;grid-template-columns:1fr 1fr;
+ gap:12px;font-size:13px;color:#d9b6f5;
+}
+.info div{line-height:1.6}
+.banner{
+ text-align:center;padding:25px 5px;
+ border:1px solid #7715a9;
+ border-radius:12px;
+ background:radial-gradient(ellipse,#39005f,#100719,#08040e);
+ margin:12px 0;
+}
+.banner strong{
+ font-size:clamp(24px,6vw,38px);
+ color:#d38aff;font-style:italic;
+ text-shadow:0 0 15px #a000ff;
+}
+.item{
+ display:flex;align-items:center;
+ justify-content:space-between;
+ gap:6px;padding:12px 3px;
+ border-bottom:1px solid #351344;
+ font-size:13px;
+}
+.item:last-child{border:0}
+.switch{
+ width:46px;height:25px;
+ border:0;border-radius:30px;
+ background:#392743;position:relative;
+ flex-shrink:0;
+}
+.switch:after{
+ content:"";position:absolute;
+ width:19px;height:19px;
+ top:3px;left:3px;
+ border-radius:50%;background:white;
+ transition:.25s;
+}
+.switch.on{
+ background:#a000ff;
+ box-shadow:0 0 12px #a000ff;
+}
+.switch.on:after{left:24px}
+.action{
+ background:#160b20;
+ color:#dba0ff;
+ border:1px solid #7410a9;
+ border-radius:9px;
+ padding:13px 7px;
+ width:100%;font-weight:bold;
+ margin:4px 0;
+}
+.action:active{background:#7200bd}
+footer{
+ padding:15px;text-align:center;
+ color:#b75aff;font-size:12px;
+ border-top:1px solid #581078;
+}
+#content{animation:show .25s}
+@keyframes show{
+ from{opacity:0;transform:translateY(5px)}
+ to{opacity:1;transform:translateY(0)}
+}
+@media(max-width:420px){
+ body{padding:5px}
+ nav{width:88px;padding:8px 4px}
+ nav button{font-size:10px;padding:12px 2px}
+ main{padding:8px}
+ .info{grid-template-columns:1fr}
+ header{padding:15px 9px}
+}
+</style>
+</head>
+<body>
+<div class="app" id="app">
+<header>
+ <div>
+  <div class="logo">♛ REZAHUB</div>
+  <div class="by">━━ by: MINHQUAN ━━</div>
+ </div>
+ <div class="slogan">PLAY SMARTER<br>BE STRONGER<br>✦ ✦ ✦</div>
+</header>
+
+<div class="layout">
+<nav>
+ <button class="active" onclick="tab('Home',this)">⌂ Home</button>
+ <button onclick="tab('Functions',this)">⚙ Functions</button>
+ <button onclick="tab('Visuals',this)">◈ Visuals</button>
+ <button onclick="tab('Combat',this)">ϟ Combat</button>
+ <button onclick="tab('Misc',this)">⬟ Misc</button>
+ <button onclick="tab('About',this)">ⓘ About</button>
+</nav>
+<main id="content"></main>
+</div>
+<footer>━━ REZAHUB　•　by: MINHQUAN ━━</footer>
+</div>
+
+<script>
+const content=document.getElementById("content");
+
+function item(name){
+ return `<div class="item">
+ <span>${name}</span>
+ <button class="switch" onclick="toggle(this)"
+ aria-label="${name}"></button></div>`;
+}
+
+const pages={
+Home:`
+<div class="heading">╱╱ Thông tin</div>
+<div class="panel">
+<div class="info">
+ <div>★ Script: Rezahub</div>
+ <div>♟ Author: MinhQuan</div>
+ <div>◆ Version: 1.0</div>
+ <div>✓ Status: Ready!</div>
+</div>
+<div class="banner">
+ <strong>♛ REZAHUB</strong>
+ <div class="by">PURPLE NEON EDITION</div>
+</div>
+</div>
+<div class="heading">╱╱ Tùy chọn nhanh</div>
+<div class="panel">
+<button class="action" onclick="all(true)">⚡ BẬT TẤT CẢ</button>
+<button class="action" onclick="all(false)">⊘ TẮT TẤT CẢ</button>
+<button class="action" onclick="reset()">↻ KHÔI PHỤC MẶC ĐỊNH</button>
+</div>`,
+Functions:`
+<div class="heading">╱╱ Functions</div>
+<div class="panel">
+${item("Hiệu ứng giao diện")}
+${item("Thông báo")}
+${item("Rung giao diện")}
+${item("Hiệu ứng menu")}
+</div>`,
+Visuals:`
+<div class="heading">╱╱ Visuals</div>
+<div class="panel">
+${item("Neon Glow")}
+${item("Purple Theme")}
+${item("Animation")}
+${item("Background Effect")}
+</div>`,
+Combat:`
+<div class="heading">╱╱ Combat</div>
+<div class="panel">
+${item("Bảng trạng thái demo")}
+${item("Hiệu ứng demo")}
+</div>`,
+Misc:`
+<div class="heading">╱╱ Misc</div>
+<div class="panel">
+${item("Hiện đồng hồ")}
+${item("Âm thanh giao diện")}
+${item("Thông báo hệ thống")}
+</div>`,
+About:`
+<div class="heading">╱╱ About</div>
+<div class="panel info">
+<div>Script: REZAHUB</div>
+<div>Creator: MINHQUAN</div>
+<div>Version: 1.0</div>
+<div>Platform: Android</div>
+<div>Theme: Purple Neon</div>
+<div>Status: Ready</div>
+</div>`
+};
+
+function tab(name,btn){
+ content.innerHTML=pages[name];
+ document.querySelectorAll("nav button")
+ .forEach(b=>b.classList.remove("active"));
+ btn.classList.add("active");
+}
+function toggle(el){el.classList.toggle("on")}
+function all(v){
+ document.querySelectorAll(".switch")
+ .forEach(b=>b.classList.toggle("on",v));
+}
+function reset(){
+ document.querySelectorAll(".switch")
+ .forEach(b=>b.classList.remove("on"));
+}
+content.innerHTML=pages.Home;
+</script>
+</body>
+</html>
