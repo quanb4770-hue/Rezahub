@@ -1,0 +1,514 @@
+print("[RezaHub] 1: start")
+if not game:IsLoaded() then game.Loaded:Wait() end
+
+local Players = game:GetService("Players")
+local RunService = game:GetService("RunService")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local UserInputService = game:GetService("UserInputService")
+local VirtualUser = game:GetService("VirtualUser")
+
+-- Game-dependent names below are NOT verified on the current Blox Fruits build.
+local Config = {
+    EnemyFolder = "Enemies",   -- folder under workspace
+    MobName = nil,             -- e.g. exact name seen in workspace.Enemies; nil = nearest enemy
+    WeaponName = nil,          -- exact Tool name; nil = first Tool found
+    QuestName = nil,           -- unset: auto quest stays off
+    QuestLevel = nil,          -- unset: auto quest stays off
+    Height = 8,               -- studs above the target
+    MoveSpeed = 250,           -- studs per second
+    AttackRange = 40,
+    AttackDelay = 0.2,
+    ToggleKey = Enum.KeyCode.RightControl,
+}
+
+local env = (getgenv and getgenv()) or _G
+if env.AutoFarmStop then env.AutoFarmStop() end
+
+local player = Players.LocalPlayer
+local running, alive = false, true
+local target = nil
+local connections = {}
+local noclipped = {}
+
+local function getCharacter()
+    local char = player.Character
+    if not char then return nil end
+    local hum = char:FindFirstChildOfClass("Humanoid")
+    local root = char:FindFirstChild("HumanoidRootPart")
+    if not hum or not root or hum.Health <= 0 then return nil end
+    return char, hum, root
+end
+
+local function isValidEnemy(model)
+    local folder = workspace:FindFirstChild(Config.EnemyFolder)
+    if not model or not folder or model.Parent ~= folder then return false end
+    if Config.MobName and model.Name ~= Config.MobName then return false end
+    local hum = model:FindFirstChildOfClass("Humanoid")
+    return hum ~= nil and hum.Health > 0 and model:FindFirstChild("HumanoidRootPart") ~= nil
+end
+
+local function findTarget(origin)
+    local folder = workspace:FindFirstChild(Config.EnemyFolder)
+    if not folder then return nil end
+    local best, bestDist = nil, math.huge
+    for _, model in ipairs(folder:GetChildren()) do
+        if isValidEnemy(model) then
+            local dist = (model.HumanoidRootPart.Position - origin).Magnitude
+            if dist < bestDist then best, bestDist = model, dist end
+        end
+    end
+    return best
+end
+
+local status = "Đang tắt"
+
+local function isMelee(tool)
+    if not tool:IsA("Tool") then return false end
+    if Config.WeaponName then return tool.Name == Config.WeaponName end
+    return tool.ToolTip == "Melee"
+end
+
+local function equipWeapon(char, hum)
+    for _, item in ipairs(char:GetChildren()) do
+        if isMelee(item) then return item end
+    end
+    local backpack = player:FindFirstChild("Backpack")
+    if not backpack then return nil end
+    for _, item in ipairs(backpack:GetChildren()) do
+        if isMelee(item) then
+            hum:EquipTool(item)
+            return item
+        end
+    end
+    return nil
+end
+
+local function click()
+    local camera = workspace.CurrentCamera
+    if not camera then return end
+    local x, y = camera.ViewportSize.X * 0.85, camera.ViewportSize.Y * 0.4
+    local ok = pcall(function()
+        local input = game:GetService("VirtualInputManager")
+        input:SendMouseButtonEvent(x, y, 0, true, game, 0)
+        task.wait(0.05)
+        input:SendMouseButtonEvent(x, y, 0, false, game, 0)
+    end)
+    if not ok then
+        VirtualUser:CaptureController()
+        VirtualUser:Button1Down(Vector2.new(x, y), camera.CFrame)
+        task.wait(0.05)
+        VirtualUser:Button1Up(Vector2.new(x, y), camera.CFrame)
+    end
+end
+
+local espPlayers, espFruit, autoFruit = false, false, false
+local gatherCount = 1 -- total mobs stacked together, 1 = off
+local fruitTarget = nil
+local espItems = {}
+
+-- Assumption: dropped or spawned fruits are direct children of workspace with "Fruit" in the name.
+local function getFruits()
+    local list = {}
+    for _, item in ipairs(workspace:GetChildren()) do
+        if (item:IsA("Tool") or item:IsA("Model")) and item.Name:find("Fruit")
+            and not item:FindFirstChildOfClass("Humanoid") then
+            local part = item:FindFirstChild("Handle") or item:FindFirstChildWhichIsA("BasePart", true)
+            if part then table.insert(list, { model = item, part = part }) end
+        end
+    end
+    return list
+end
+
+local function removeEsp(key)
+    local item = espItems[key]
+    if not item then return end
+    item.highlight:Destroy()
+    item.billboard:Destroy()
+    espItems[key] = nil
+end
+
+local function showEsp(seen, model, part, text, color)
+    seen[model] = true
+    local item = espItems[model]
+    if item and (item.part ~= part or not item.highlight.Parent) then
+        removeEsp(model)
+        item = nil
+    end
+    if not item then
+        local highlight = Instance.new("Highlight")
+        highlight.FillTransparency = 0.7
+        highlight.FillColor = color
+        highlight.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
+        highlight.Adornee = model
+        highlight.Parent = model
+        local billboard = Instance.new("BillboardGui")
+        billboard.Size = UDim2.fromOffset(200, 30)
+        billboard.StudsOffset = Vector3.new(0, 3, 0)
+        billboard.AlwaysOnTop = true
+        billboard.Adornee = part
+        billboard.Parent = part
+        local label = Instance.new("TextLabel")
+        label.Size = UDim2.fromScale(1, 1)
+        label.BackgroundTransparency = 1
+        label.TextColor3 = color
+        label.TextStrokeTransparency = 0
+        label.Font = Enum.Font.GothamBold
+        label.TextSize = 13
+        label.Parent = billboard
+        item = { highlight = highlight, billboard = billboard, label = label, part = part }
+        espItems[model] = item
+    end
+    item.label.Text = text
+end
+
+local function updateEsp()
+    local seen = {}
+    local _, _, root = getCharacter()
+    local function distance(part)
+        return root and math.floor((part.Position - root.Position).Magnitude) or 0
+    end
+    if espPlayers then
+        for _, other in ipairs(Players:GetPlayers()) do
+            local char = other ~= player and other.Character
+            local part = char and char:FindFirstChild("HumanoidRootPart")
+            if part then
+                showEsp(seen, char, part, other.Name .. " [" .. distance(part) .. "]",
+                    Color3.fromRGB(190, 80, 255))
+            end
+        end
+    end
+    if espFruit then
+        for _, fruit in ipairs(getFruits()) do
+            showEsp(seen, fruit.model, fruit.part, fruit.model.Name .. " [" .. distance(fruit.part) .. "]",
+                Color3.fromRGB(80, 255, 140))
+        end
+    end
+    for key in pairs(espItems) do
+        if not seen[key] then removeEsp(key) end
+    end
+end
+
+local function gatherMobs()
+    if gatherCount < 2 or not isValidEnemy(target) then return end
+    local anchor = target.HumanoidRootPart
+    local taken = 1
+    for _, model in ipairs(target.Parent:GetChildren()) do
+        if taken >= gatherCount then break end
+        if model ~= target and model.Name == target.Name and isValidEnemy(model) then
+            local part = model.HumanoidRootPart
+            if (part.Position - anchor.Position).Magnitude <= 250 then
+                part.CanCollide = false
+                part.AssemblyLinearVelocity = Vector3.zero
+                part.CFrame = anchor.CFrame
+                taken = taken + 1
+            end
+        end
+    end
+end
+
+local function startQuest()
+    if not Config.QuestName or not Config.QuestLevel then return end
+    local gui = player:FindFirstChild("PlayerGui")
+    local main = gui and gui:FindFirstChild("Main")
+    local quest = main and main:FindFirstChild("Quest")
+    if not quest or quest.Visible then return end
+    local remotes = ReplicatedStorage:FindFirstChild("Remotes")
+    local commF = remotes and remotes:FindFirstChild("CommF_")
+    if not commF then return end
+    local ok, err = pcall(function()
+        commF:InvokeServer("StartQuest", Config.QuestName, Config.QuestLevel)
+    end)
+    if not ok then warn("[AutoFarm] StartQuest failed: " .. tostring(err)) end
+end
+
+local function restoreCollision()
+    for part in pairs(noclipped) do
+        if part.Parent then part.CanCollide = true end
+    end
+    noclipped = {}
+end
+
+local BLACK = Color3.fromRGB(10, 10, 12)
+local PANEL = Color3.fromRGB(22, 20, 28)
+local NEON = Color3.fromRGB(190, 80, 255)
+
+local screen = Instance.new("ScreenGui")
+screen.Name = "RezaHub"
+screen.ResetOnSpawn = false
+screen.DisplayOrder = 999999
+screen.IgnoreGuiInset = true
+local parented = gethui and pcall(function() screen.Parent = gethui() end)
+if not parented then screen.Parent = player:WaitForChild("PlayerGui") end
+print("[RezaHub] 2: gui parent = " .. screen.Parent:GetFullName())
+
+local function make(class, parent, props)
+    local object = Instance.new(class)
+    for key, value in pairs(props) do object[key] = value end
+    object.Parent = parent
+    return object
+end
+
+local function style(object)
+    make("UICorner", object, { CornerRadius = UDim.new(0, 8) })
+    make("UIStroke", object, {
+        Color = NEON,
+        Thickness = 1.5,
+        ApplyStrokeMode = Enum.ApplyStrokeMode.Border,
+    })
+end
+
+local function makeButton(parent, text, position, size)
+    local object = make("TextButton", parent, {
+        Text = text,
+        Position = position,
+        Size = size,
+        BackgroundColor3 = PANEL,
+        TextColor3 = NEON,
+        Font = Enum.Font.GothamBold,
+        TextSize = 14,
+    })
+    style(object)
+    return object
+end
+
+local openButton = makeButton(screen, "RZ", UDim2.new(0, 10, 0.3, 0), UDim2.fromOffset(46, 46))
+openButton:FindFirstChildOfClass("UICorner").CornerRadius = UDim.new(1, 0)
+
+local menu = make("Frame", screen, {
+    Position = UDim2.new(0, 66, 0.5, -130),
+    Size = UDim2.fromOffset(440, 250),
+    BackgroundColor3 = BLACK,
+    Active = true,
+})
+style(menu)
+make("UIGradient", menu, {
+    Rotation = 90,
+    Color = ColorSequence.new(Color3.new(1, 1, 1), Color3.fromRGB(170, 140, 220)),
+})
+make("Frame", menu, {
+    Position = UDim2.fromOffset(12, 40),
+    Size = UDim2.new(1, -24, 0, 2),
+    BackgroundColor3 = NEON,
+    BorderSizePixel = 0,
+})
+local statusLabel = make("TextLabel", menu, {
+    Position = UDim2.fromOffset(12, 212),
+    Size = UDim2.new(1, -24, 0, 30),
+    BackgroundTransparency = 1,
+    TextColor3 = Color3.fromRGB(215, 190, 245),
+    Font = Enum.Font.Gotham,
+    TextSize = 12,
+    TextWrapped = true,
+    Text = status,
+})
+
+local title = make("TextLabel", menu, {
+    Text = "Reza Hub (by:minhquan)",
+    Size = UDim2.new(1, -44, 0, 40),
+    Position = UDim2.fromOffset(10, 0),
+    BackgroundTransparency = 1,
+    TextColor3 = NEON,
+    Font = Enum.Font.GothamBold,
+    TextSize = 15,
+    TextXAlignment = Enum.TextXAlignment.Left,
+    Active = true,
+})
+
+local closeButton = makeButton(menu, "X", UDim2.new(1, -36, 0, 6), UDim2.fromOffset(28, 28))
+local button = makeButton(menu, "○  Auto Farm: TẮT", UDim2.fromOffset(12, 52), UDim2.fromOffset(202, 40))
+local heightButton = makeButton(menu, "Độ cao: " .. Config.Height, UDim2.fromOffset(12, 100), UDim2.fromOffset(202, 32))
+local speedButton = makeButton(menu, "Tốc độ bay: " .. Config.MoveSpeed, UDim2.fromOffset(12, 138), UDim2.fromOffset(202, 32))
+local unloadButton = makeButton(menu, "Tắt script", UDim2.fromOffset(12, 176), UDim2.fromOffset(202, 32))
+
+local function setRunning(value)
+    running = value
+    button.Text = running and "●  Auto Farm: BẬT" or "○  Auto Farm: TẮT"
+    button.TextColor3 = running and BLACK or NEON
+    button.BackgroundColor3 = running and NEON or PANEL
+    if not running then
+        target = nil
+        restoreCollision()
+    end
+end
+
+local function addToggle(y, name, onChange)
+    local enabled = false
+    local toggle = makeButton(menu, name .. ": TẮT", UDim2.fromOffset(226, y), UDim2.fromOffset(202, 32))
+    table.insert(connections, toggle.Activated:Connect(function()
+        enabled = not enabled
+        toggle.Text = name .. (enabled and ": BẬT" or ": TẮT")
+        toggle.TextColor3 = enabled and BLACK or NEON
+        toggle.BackgroundColor3 = enabled and NEON or PANEL
+        onChange(enabled)
+    end))
+end
+
+addToggle(52, "ESP người chơi", function(on) espPlayers = on end)
+addToggle(90, "ESP trái", function(on) espFruit = on end)
+addToggle(128, "Tự lụm trái", function(on) autoFruit = on end)
+
+local gatherButton = makeButton(menu, "Gom quái: TẮT", UDim2.fromOffset(226, 166), UDim2.fromOffset(202, 32))
+table.insert(connections, gatherButton.Activated:Connect(function()
+    gatherCount = gatherCount % 3 + 1
+    gatherButton.Text = gatherCount == 1 and "Gom quái: TẮT" or "Gom quái: " .. gatherCount .. " con"
+end))
+
+local function nextValue(list, current)
+    for index, value in ipairs(list) do
+        if value == current then return list[index % #list + 1] end
+    end
+    return list[1]
+end
+
+local function toggleMenu()
+    menu.Visible = not menu.Visible
+end
+
+table.insert(connections, openButton.Activated:Connect(toggleMenu))
+table.insert(connections, closeButton.Activated:Connect(toggleMenu))
+table.insert(connections, button.Activated:Connect(function()
+    setRunning(not running)
+end))
+table.insert(connections, heightButton.Activated:Connect(function()
+    Config.Height = nextValue({ 5, 8, 12, 20 }, Config.Height)
+    heightButton.Text = "Độ cao: " .. Config.Height
+end))
+table.insert(connections, speedButton.Activated:Connect(function()
+    Config.MoveSpeed = nextValue({ 150, 200, 250, 300 }, Config.MoveSpeed)
+    speedButton.Text = "Tốc độ bay: " .. Config.MoveSpeed
+end))
+table.insert(connections, unloadButton.Activated:Connect(function()
+    env.AutoFarmStop()
+end))
+
+local dragInput, dragStart, menuStart = nil, nil, nil
+table.insert(connections, title.InputBegan:Connect(function(input)
+    if input.UserInputType == Enum.UserInputType.MouseButton1
+        or input.UserInputType == Enum.UserInputType.Touch then
+        dragInput, dragStart, menuStart = input, input.Position, menu.Position
+    end
+end))
+table.insert(connections, UserInputService.InputChanged:Connect(function(input)
+    if not dragInput then return end
+    local isMouse = dragInput.UserInputType == Enum.UserInputType.MouseButton1
+        and input.UserInputType == Enum.UserInputType.MouseMovement
+    if isMouse or input == dragInput then
+        local delta = input.Position - dragStart
+        menu.Position = UDim2.new(menuStart.X.Scale, menuStart.X.Offset + delta.X,
+            menuStart.Y.Scale, menuStart.Y.Offset + delta.Y)
+    end
+end))
+table.insert(connections, UserInputService.InputEnded:Connect(function(input)
+    if input == dragInput or (dragInput and input.UserInputType == Enum.UserInputType.MouseButton1) then
+        dragInput = nil
+    end
+end))
+
+table.insert(connections, UserInputService.InputBegan:Connect(function(input, processed)
+    if processed then return end
+    if input.KeyCode == Config.ToggleKey then
+        setRunning(not running)
+    elseif input.KeyCode == Enum.KeyCode.RightShift then
+        toggleMenu()
+    end
+end))
+
+local function hasFruitTarget()
+    return autoFruit and fruitTarget ~= nil and fruitTarget.model.Parent == workspace
+        and fruitTarget.part.Parent ~= nil
+end
+
+table.insert(connections, RunService.Stepped:Connect(function()
+    if not running and not hasFruitTarget() then
+        if next(noclipped) then restoreCollision() end
+        return
+    end
+    local char = getCharacter()
+    if not char then return end
+    for _, part in ipairs(char:GetDescendants()) do
+        if part:IsA("BasePart") and part.CanCollide then
+            noclipped[part] = true
+            part.CanCollide = false
+        end
+    end
+end))
+
+table.insert(connections, RunService.Heartbeat:Connect(function(dt)
+    local goal
+    if hasFruitTarget() then
+        goal = fruitTarget.part.Position
+    elseif running and isValidEnemy(target) then
+        goal = target.HumanoidRootPart.Position + Vector3.new(0, Config.Height, 0)
+        gatherMobs()
+    end
+    if not goal then return end
+    local _, _, root = getCharacter()
+    if not root then return end
+    local offset = goal - root.Position
+    local step = Config.MoveSpeed * dt
+    local nextPos = goal
+    if offset.Magnitude > step then
+        nextPos = root.Position + offset.Unit * step
+    end
+    root.AssemblyLinearVelocity = Vector3.zero
+    root.CFrame = CFrame.new(nextPos)
+end))
+
+task.spawn(function()
+    while alive do
+        fruitTarget = nil
+        local _, _, root = getCharacter()
+        if autoFruit and root then
+            local best = math.huge
+            for _, fruit in ipairs(getFruits()) do
+                local dist = (fruit.part.Position - root.Position).Magnitude
+                if dist < best then fruitTarget, best = fruit, dist end
+            end
+            if fruitTarget and best < 8 and firetouchinterest then
+                firetouchinterest(root, fruitTarget.part, 0)
+                firetouchinterest(root, fruitTarget.part, 1)
+            end
+        end
+        updateEsp()
+        task.wait(0.5)
+    end
+end)
+
+env.AutoFarmStop = function()
+    alive = false
+    setRunning(false)
+    espPlayers, espFruit, autoFruit = false, false, false
+    for key in pairs(espItems) do removeEsp(key) end
+    for _, connection in ipairs(connections) do connection:Disconnect() end
+    screen:Destroy()
+    env.AutoFarmStop = nil
+end
+
+task.spawn(function()
+    while alive do
+        local char, hum, root = getCharacter()
+        status = running and "Đang chờ nhân vật" or "Đang tắt"
+        if running and char and not hasFruitTarget() then
+            startQuest()
+            if not isValidEnemy(target) then target = findTarget(root.Position) end
+            if not target then
+                status = "Không thấy quái, hãy lại gần bãi quái"
+            else
+                local tool = equipWeapon(char, hum)
+                local dist = (target.HumanoidRootPart.Position - root.Position).Magnitude
+                if not tool then
+                    status = "Không tìm thấy melee"
+                else
+                    status = string.format("%s | %s | %d studs", target.Name, tool.Name, math.floor(dist))
+                    if dist <= Config.AttackRange then
+                        tool:Activate()
+                        click()
+                    end
+                end
+            end
+        end
+        if alive then statusLabel.Text = status end
+        task.wait(Config.AttackDelay)
+    end
+end)
+print("[RezaHub] 3: loaded")
