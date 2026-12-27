@@ -1,0 +1,271 @@
+
+--========================================
+--       REZA LITE HUB
+--          BY: MINH QUAN
+--========================================
+
+local Players = game:GetService("Players")
+local TweenService = game:GetService("TweenService")
+local UIS = game:GetService("UserInputService")
+
+local player = Players.LocalPlayer
+local gui = Instance.new("ScreenGui")
+gui.Name = "REZA_LITE_HUB"
+gui.ResetOnSpawn = false
+gui.IgnoreGuiInset = true
+gui.Parent = player:WaitForChild("PlayerGui")
+
+local purple = Color3.fromRGB(175, 65, 255)
+local dark = Color3.fromRGB(19, 12, 29)
+local white = Color3.fromRGB(255,255,255)
+
+local function round(obj, n)
+    local c = Instance.new("UICorner")
+    c.CornerRadius = UDim.new(0,n)
+    c.Parent = obj
+end
+
+local function outline(obj, color, thickness)
+    local s = Instance.new("UIStroke")
+    s.Color = color
+    s.Thickness = thickness
+    s.Parent = obj
+end
+
+local function tween(obj, info, props)
+    TweenService:Create(obj, info, props):Play()
+end
+
+-- BACKGROUND TOGGLE
+local toggle = Instance.new("TextButton")
+toggle.Name = "OpenButton"
+toggle.Size = UDim2.fromOffset(55,55)
+toggle.Position = UDim2.new(0,18,0.5,-27)
+toggle.BackgroundColor3 = dark
+toggle.Text = "R"
+toggle.TextColor3 = white
+toggle.TextSize = 27
+toggle.Font = Enum.Font.GothamBlack
+toggle.Parent = gui
+round(toggle,16)
+outline(toggle,purple,2)
+
+-- MAIN PANEL
+local main = Instance.new("Frame")
+main.Name = "Main"
+main.Size = UDim2.fromOffset(365,415)
+main.Position = UDim2.new(0.5,-182,0.5,-207)
+main.BackgroundColor3 = dark
+main.Visible = false
+main.ClipsDescendants = true
+main.Parent = gui
+round(main,22)
+outline(main,purple,2)
+
+local grad = Instance.new("UIGradient")
+grad.Color = ColorSequence.new({
+    ColorSequenceKeypoint.new(0,Color3.fromRGB(49,20,72)),
+    ColorSequenceKeypoint.new(1,Color3.fromRGB(13,9,22))
+})
+grad.Rotation = 45
+grad.Parent = main
+
+-- Decorative wave lines
+for i = 1,7 do
+    local line = Instance.new("Frame")
+    line.Size = UDim2.new(1.5,0,0,1)
+    line.Position = UDim2.new(-0.2,0,0.15+i*0.095,0)
+    line.BackgroundColor3 = purple
+    line.BackgroundTransparency = 0.84
+    line.Rotation = -12
+    line.Parent = main
+end
+
+-- HEADER
+local title = Instance.new("TextLabel")
+title.Size = UDim2.new(1,-65,0,38)
+title.Position = UDim2.fromOffset(16,13)
+title.BackgroundTransparency = 1
+title.Text = "REZA LITE HUB"
+title.TextColor3 = white
+title.TextSize = 25
+title.Font = Enum.Font.GothamBlack
+title.TextXAlignment = Enum.TextXAlignment.Left
+title.Parent = main
+
+local sub = Instance.new("TextLabel")
+sub.Size = UDim2.new(1,-30,0,23)
+sub.Position = UDim2.fromOffset(17,48)
+sub.BackgroundTransparency = 1
+sub.Text = "(BY: MINH QUAN)"
+sub.TextColor3 = purple
+sub.TextSize = 14
+sub.Font = Enum.Font.GothamBold
+sub.TextXAlignment = Enum.TextXAlignment.Left
+sub.Parent = main
+
+-- CLOSE BUTTON
+local close = Instance.new("TextButton")
+close.Size = UDim2.fromOffset(37,37)
+close.Position = UDim2.new(1,-48,0,12)
+close.BackgroundColor3 = Color3.fromRGB(235,48,67)
+close.Text = "×"
+close.TextColor3 = white
+close.TextSize = 29
+close.Font = Enum.Font.GothamBold
+close.Parent = main
+round(close,10)
+
+-- MENU LABEL
+local menu = Instance.new("TextLabel")
+menu.Size = UDim2.fromOffset(115,31)
+menu.Position = UDim2.fromOffset(16,83)
+menu.BackgroundColor3 = Color3.fromRGB(53,31,72)
+menu.Text = "≡  MENU"
+menu.TextColor3 = white
+menu.TextSize = 14
+menu.Font = Enum.Font.GothamBold
+menu.Parent = main
+round(menu,9)
+outline(menu,purple,1)
+
+local info = Instance.new("TextLabel")
+info.Size = UDim2.new(1,-32,0,48)
+info.Position = UDim2.fromOffset(16,124)
+info.BackgroundTransparency = 1
+info.Text = "Welcome to REZA LITE HUB\nChoose your favorite extras below."
+info.TextColor3 = Color3.fromRGB(200,185,215)
+info.TextSize = 12
+info.Font = Enum.Font.Gotham
+info.TextXAlignment = Enum.TextXAlignment.Left
+info.Parent = main
+
+-- EXTRAS ROWS
+local names = {
+    "Extras",
+    "Extras",
+    "Ssssssss",
+    "Extras"
+}
+
+local opened = {}
+
+for i,name in ipairs(names) do
+    local row = Instance.new("Frame")
+    row.Name = "Extras"..i
+    row.Size = UDim2.new(1,-32,0,49)
+    row.Position = UDim2.fromOffset(16,184+(i-1)*55)
+    row.BackgroundColor3 = Color3.fromRGB(38,27,51)
+    row.Parent = main
+    round(row,10)
+    outline(row,Color3.fromRGB(104,67,132),1)
+
+    local icon = Instance.new("TextLabel")
+    icon.Size = UDim2.fromOffset(36,40)
+    icon.Position = UDim2.fromOffset(7,4)
+    icon.BackgroundTransparency = 1
+    icon.Text = "✥"
+    icon.TextColor3 = purple
+    icon.TextSize = 23
+    icon.Parent = row
+
+    local label = Instance.new("TextLabel")
+    label.Size = UDim2.new(1,-95,1,0)
+    label.Position = UDim2.fromOffset(43,0)
+    label.BackgroundTransparency = 1
+    label.Text = name
+    label.TextColor3 = white
+    label.TextSize = 15
+    label.Font = Enum.Font.GothamBold
+    label.TextXAlignment = Enum.TextXAlignment.Left
+    label.Parent = row
+
+    local arrow = Instance.new("TextButton")
+    arrow.Size = UDim2.fromOffset(35,35)
+    arrow.Position = UDim2.new(1,-42,0.5,-17)
+    arrow.BackgroundColor3 = purple
+    arrow.Text = "»"
+    arrow.TextColor3 = white
+    arrow.TextSize = 24
+    arrow.Font = Enum.Font.GothamBold
+    arrow.Parent = row
+    round(arrow,9)
+
+    opened[i] = false
+
+    arrow.MouseButton1Click:Connect(function()
+        opened[i] = not opened[i]
+        arrow.Text = opened[i] and "«" or "»"
+
+        tween(row, TweenInfo.new(0.18), {
+            BackgroundColor3 = opened[i]
+                and Color3.fromRGB(76,39,99)
+                or Color3.fromRGB(38,27,51)
+        })
+
+        -- Ripple
+        local ripple = Instance.new("Frame")
+        ripple.AnchorPoint = Vector2.new(0.5,0.5)
+        ripple.Position = UDim2.fromScale(0.5,0.5)
+        ripple.Size = UDim2.fromOffset(4,4)
+        ripple.BackgroundColor3 = white
+        ripple.BackgroundTransparency = 0.35
+        ripple.Parent = row
+        round(ripple,100)
+
+        tween(ripple,TweenInfo.new(0.35),{
+            Size = UDim2.new(1,0,1,0),
+            BackgroundTransparency = 1
+        })
+
+        task.delay(0.4,function()
+            ripple:Destroy()
+        end)
+    end)
+end
+
+-- OPEN / CLOSE
+toggle.MouseButton1Click:Connect(function()
+    main.Visible = not main.Visible
+end)
+
+close.MouseButton1Click:Connect(function()
+    main.Visible = false
+end)
+
+-- DRAG SUPPORT
+local dragging = false
+local dragStart, startPos
+
+main.InputBegan:Connect(function(input)
+    if input.UserInputType == Enum.UserInputType.MouseButton1
+    or input.UserInputType == Enum.UserInputType.Touch then
+        dragging = true
+        dragStart = input.Position
+        startPos = main.Position
+    end
+end)
+
+UIS.InputChanged:Connect(function(input)
+    if dragging and (
+        input.UserInputType == Enum.UserInputType.MouseMovement
+        or input.UserInputType == Enum.UserInputType.Touch
+    ) then
+        local delta = input.Position - dragStart
+        main.Position = UDim2.new(
+            startPos.X.Scale,
+            startPos.X.Offset + delta.X,
+            startPos.Y.Scale,
+            startPos.Y.Offset + delta.Y
+        )
+    end
+end)
+
+UIS.InputEnded:Connect(function(input)
+    if input.UserInputType == Enum.UserInputType.MouseButton1
+    or input.UserInputType == Enum.UserInputType.Touch then
+        dragging = false
+    end
+end)
+
+print("REZA LITE HUB LOADED!")
